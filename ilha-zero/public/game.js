@@ -177,31 +177,41 @@ function solidAt(c, pad) {
   return false;
 }
 
+const SPAWN_ISL = [];
 function buildWorld() {
-  const home = addIsland(0, 0, 0, 52, 70, 6);
+  // mapa grande: ilha central + 4 anéis de ilhas + ilhas altas no céu
+  const home = addIsland(0, 0, 0, 58, 72, 6);
   SPAWN.set(-18, 0, 26); SPAWN.y = islandTop(home, SPAWN.x, SPAWN.z) + 0.1;
-  addTree(6, -8, home); addTree(-26, -10, home);
-  const N1 = 9;
-  for (let i = 0; i < N1; i++) {
-    const a = i / N1 * Math.PI * 2 + rr(-0.15, 0.15), d = rr(150, 230);
-    const I = addIsland(Math.cos(a) * d, rr(-25, 70), Math.sin(a) * d, rr(18, 34), rr(30, 55), rr(2, 5));
-    const nt = I.R > 26 ? 2 : 1; for (let k = 0; k < nt; k++) { const aa = R() * 6.28, dd = R() * I.R * 0.45; addTree(I.c.x + Math.cos(aa) * dd, I.c.z + Math.sin(aa) * dd, I); }
-  }
-  for (let i = 0; i < 5; i++) {
-    const a = i / 5 * Math.PI * 2 + 0.6 + rr(-0.2, 0.2), d = rr(380, 450);
-    const I = addIsland(Math.cos(a) * d, rr(40, 120), Math.sin(a) * d, rr(45, 62), rr(60, 90), rr(4, 8));
-    for (let k = 0; k < 3; k++) { const aa = R() * 6.28, dd = R() * I.R * 0.55; addTree(I.c.x + Math.cos(aa) * dd, I.c.z + Math.sin(aa) * dd, I); }
-  }
+  addTree(6, -8, home); addTree(-26, -10, home); addTree(30, 22, home);
+  const free = (x, z, r, pad = 30) => !ISL.some(I => Math.hypot(x - I.c.x, z - I.c.z) < I.R + r + pad);
+  const ringOf = (n, d0, d1, y0, y1, r0, r1, trees, off, tag) => {
+    for (let i = 0; i < n; i++) {
+      for (let t = 0; t < 30; t++) {
+        const a = (i + off) / n * Math.PI * 2 + rr(-0.18, 0.18), d = rr(d0, d1), rad = rr(r0, r1), x = Math.cos(a) * d, z = Math.sin(a) * d;
+        if (!free(x, z, rad)) continue;
+        const I = addIsland(x, rr(y0, y1), z, rad, rad * rr(1.3, 1.8), rr(2, 4 + rad * 0.06)); I.ring = tag;
+        const nt = typeof trees === 'function' ? trees(I) : trees;
+        for (let k = 0; k < nt; k++) { const aa = R() * 6.28, dd = Math.sqrt(R()) * I.R * 0.6; addTree(I.c.x + Math.cos(aa) * dd, I.c.z + Math.sin(aa) * dd, I); }
+        if (tag === 'B') SPAWN_ISL.push(I);
+        break;
+      }
+    }
+  };
+  ringOf(8, 120, 175, -20, 40, 14, 22, 1, 0.5, 'A');                        // degraus perto da central
+  ringOf(10, 240, 340, -30, 80, 20, 34, (I) => I.R > 26 ? 2 : 1, 0, 'B');   // anel do meio
+  ringOf(7, 440, 550, 20, 130, 44, 60, 3, 0.3, 'C');                        // ilhas grandes
+  ringOf(6, 690, 790, -10, 150, 70, 90, (I) => 6 + (R() * 3 | 0), 0.7, 'D'); // borda: ilhas enormes com floresta
+  for (let i = 0; i < 5; i++) ringOf(1, 200, 560, 210, 270, 13, 19, 1, i * 1.4 + 0.2, 'S'); // ilhas altas no céu
   for (const I of ISL) FALL.push({ kind: 'isl', ref: I, dist: I.idx === 0 ? 0 : Math.hypot(I.c.x, I.c.z) });
   let tries = 0;
-  while (SP.length < 34 && tries++ < 900) {
-    const a = R() * 6.28, d = rr(70, 470), x = Math.cos(a) * d, z = Math.sin(a) * d;
+  while (SP.length < 78 && tries++ < 3000) {
+    const a = R() * 6.28, d = rr(80, 860), x = Math.cos(a) * d, z = Math.sin(a) * d;
     if (ISL.some(I => Math.hypot(x - I.c.x, z - I.c.z) < I.R * 1.25 + 12)) continue;
     if (SP.some(s => Math.hypot(x - s.x, z - s.z) < 45)) continue;
-    addSpire(x, z, rr(40, 190), rr(5, 10), R() < 0.6);
+    addSpire(x, z, rr(40, d > 600 ? 230 : 190), rr(5, d > 600 ? 12 : 10), R() < 0.6);
   }
-  for (let i = 0; i < 46; i++) {
-    const a = R() * 6.28, d = rr(60, 480), x = Math.cos(a) * d, z = Math.sin(a) * d, y = rr(-10, 170), r = rr(2.5, 7);
+  for (let i = 0; i < 120; i++) {
+    const a = R() * 6.28, d = rr(70, 860), x = Math.cos(a) * d, z = Math.sin(a) * d, y = rr(-10, 230), r = rr(2.5, 8);
     if (ISL.some(I => Math.hypot(x - I.c.x, z - I.c.z) < I.R + r + 6 && y < I.c.y + 30 && y > I.c.y - I.D - 10)) continue;
     addRock(x, y, z, r);
   }
@@ -215,7 +225,7 @@ function buildWorld() {
   IM.rock = inst(rockGeo, toon('#9a8fa8', { flatShading: true }), RK, (o) => { p.set(o.x, o.y, o.z); q.setFromEuler(e.set(...o.rot)); s.set(o.r, o.r * 0.8, o.r); });
   // grama
   const tufts = [];
-  for (const I of ISL) { const n = Math.round(I.R * I.R * 0.22); for (let i = 0; i < n; i++) { const a = R() * 6.28, d = Math.sqrt(R()) * I.R * 0.92, x = I.c.x + Math.cos(a) * d, z = I.c.z + Math.sin(a) * d, y = islandTop(I, x, z); if (y != null) { I.tufts.push(tufts.length); tufts.push([x, y, z, rr(0.35, 0.7), R()]); } } }
+  for (const I of ISL) { const n = Math.min(Math.round(I.R * I.R * 0.22), 760); for (let i = 0; i < n; i++) { const a = R() * 6.28, d = Math.sqrt(R()) * I.R * 0.92, x = I.c.x + Math.cos(a) * d, z = I.c.z + Math.sin(a) * d, y = islandTop(I, x, z); if (y != null) { I.tufts.push(tufts.length); tufts.push([x, y, z, rr(0.35, 0.7), R()]); } } }
   const tg = new THREE.ConeGeometry(0.18, 1, 3).translate(0, 0.5, 0);
   grassMesh = new THREE.InstancedMesh(tg, toon(0xffffff), tufts.length);
   tufts.forEach((t, i) => { p.set(t[0], t[1] - 0.1, t[2]); q.setFromEuler(e.set((t[4] - 0.5) * 0.4, t[4] * 6, 0)); s.set(t[3], t[3] * 1.4, t[3]); m4.compose(p, q, s); grassMesh.setMatrixAt(i, m4); grassMesh.setColorAt(i, col.setHSL(0.24 + t[4] * 0.08, 0.55, 0.3 + t[4] * 0.12)); });
@@ -226,8 +236,10 @@ function buildWorld() {
   const ringGeo = new THREE.TorusGeometry(7, 0.9, 10, 36);
   const ringMat = new THREE.MeshBasicMaterial({ color: 0x6ff6ff });
   const ringIn = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false });
-  for (let i = 0; i < 12; i++) {
-    const A = ISL[1 + (i % (ISL.length - 1))], B = ISL[(2 + i * 3) % ISL.length]; if (A === B) continue;
+  for (let i = 0; i < 26; i++) {
+    const A = ISL[1 + (i % (ISL.length - 1))];
+    let B = null, bd = 1e9; for (const J of ISL) { if (J === A) continue; const d = Math.hypot(J.c.x - A.c.x, J.c.z - A.c.z) + (i % 2 ? R() * 120 : 0); if (d < bd) { bd = d; B = J; } }
+    if (!B) continue;
     const c = A.c.clone().lerp(B.c, rr(0.35, 0.65)); c.y = Math.max(A.c.y, B.c.y) + rr(15, 45);
     if (SP.some(s2 => Math.hypot(c.x - s2.x, c.z - s2.z) < s2.r + 10)) continue;
     const ring = new THREE.Mesh(ringGeo, ringMat); ring.position.copy(c);
@@ -237,15 +249,15 @@ function buildWorld() {
   }
   // balões
   const balGeo = new THREE.SphereGeometry(1.5, 16, 12); balGeo.scale(1, 1.18, 1);
-  const balM = new THREE.InstancedMesh(balGeo, toon(0xffffff), 30), balO = new THREE.InstancedMesh(balGeo, outlineMat(0.09), 30);
+  const balM = new THREE.InstancedMesh(balGeo, toon(0xffffff), 50), balO = new THREE.InstancedMesh(balGeo, outlineMat(0.09), 50);
   const hues = [0.98, 0.08, 0.14, 0.55, 0.78, 0.33];
   tries = 0;
-  while (BALLOONS.length < 30 && tries++ < 4000) {
+  while (BALLOONS.length < 50 && tries++ < 6000) {
     let c; const k = R();
     if (k < 0.45 && SP.length) { const s2 = SP[R() * SP.length | 0]; const a = R() * 6.28; c = new THREE.Vector3(s2.x + Math.cos(a) * (s2.r + rr(6, 16)), rr(-20, s2.y0 + s2.h + 10), s2.z + Math.sin(a) * (s2.r + rr(6, 16))); }
     else if (k < 0.75 && TR.length) { const t = TR[R() * TR.length | 0]; const a = R() * 6.28; c = new THREE.Vector3(t.x + Math.cos(a) * rr(16, 26), t.y + t.h * rr(0.35, 0.8), t.z + Math.sin(a) * rr(16, 26)); }
     else { const I = ISL[R() * ISL.length | 0]; const a = R() * 6.28; c = new THREE.Vector3(I.c.x + Math.cos(a) * (I.R + rr(5, 20)), I.c.y + rr(-15, 25), I.c.z + Math.sin(a) * (I.R + rr(5, 20))); }
-    if (BALLOONS.some(b => b.c.distanceTo(c) < 25)) continue;
+    if (BALLOONS.some(b => b.c.distanceTo(c) < 30)) continue;
     if (solidAt(c, 3)) continue;
     const i = BALLOONS.length;
     BALLOONS.push({ c, base: c.y, ph: R() * 6.28, alive: true, hue: hues[i % hues.length] });
@@ -276,7 +288,7 @@ function buildWorld() {
   }));
   sea.position.y = -170; scene.add(sea); scene.userData.sea = sea;
   const puffs = [];
-  for (let i = 0; i < 70; i++) { const a = R() * 6.28, d = rr(80, 1300), cx = Math.cos(a) * d, cz = Math.sin(a) * d, cy = R() < 0.7 ? rr(-165, -130) : rr(180, 320); const n = 4 + (R() * 5 | 0), sc = rr(12, 30); for (let k = 0; k < n; k++) puffs.push([cx + rr(-2, 2) * sc, cy + rr(-0.3, 0.5) * sc, cz + rr(-1.2, 1.2) * sc, sc * rr(0.6, 1.1)]); }
+  for (let i = 0; i < 100; i++) { const a = R() * 6.28, d = rr(80, 1800), cx = Math.cos(a) * d, cz = Math.sin(a) * d, cy = R() < 0.7 ? rr(-165, -130) : rr(180, 320); const n = 4 + (R() * 5 | 0), sc = rr(12, 30); for (let k = 0; k < n; k++) puffs.push([cx + rr(-2, 2) * sc, cy + rr(-0.3, 0.5) * sc, cz + rr(-1.2, 1.2) * sc, sc * rr(0.6, 1.1)]); }
   const pm = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), toon('#ffffff', { emissive: 0x8090b0, emissiveIntensity: 0.25 }), puffs.length);
   puffs.forEach((u, i) => { p.set(u[0], u[1], u[2]); q.identity(); s.set(u[3], u[3] * 0.7, u[3]); m4.compose(p, q, s); pm.setMatrixAt(i, m4); });
   scene.add(pm);
@@ -284,9 +296,10 @@ function buildWorld() {
 
 // ---------------------------------------------------------------- ilhas que caem
 // fases: 0 = de fora, 1 = anel do meio, 2 = de dentro, 3 = ilha central
-const WARN = [40, 100, 160, 220], WARN_LEN = 10;
-const PH_NAME = ['As ilhas de fora', 'O anel do meio', 'As ilhas de dentro', 'A ILHA CENTRAL'];
-function phaseOf(f) { if (f.kind === 'isl' && f.ref.idx === 0) return 3; if (f.dist > 330) return 0; if (f.dist > 180) return 1; return 2; }
+const WARN = [45, 105, 165, 225, 285], WARN_LEN = 10;
+const PH_NAME = ['As ilhas da borda', 'As ilhas grandes', 'O anel do meio', 'As ilhas de dentro', 'A ILHA CENTRAL'];
+const phaseD = (d) => d > 620 ? 0 : d > 400 ? 1 : d > 205 ? 2 : 3;
+function phaseOf(f) { if (f.kind === 'isl' && f.ref.idx === 0) return 4; return phaseD(f.dist); }
 const dirtyIM = new Set();
 function dropInst(im, i, dy, sx = 0, sz = 0) { if (!im || i < 0) return; const a = im.instanceMatrix.array, b = im.userData.base, k = i * 16; a[k + 12] = b[k + 12] + sx; a[k + 13] = b[k + 13] + dy; a[k + 14] = b[k + 14] + sz; dirtyIM.add(im); }
 const warnRingMat = new THREE.MeshBasicMaterial({ color: 0xff3b2f, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false });
@@ -314,7 +327,7 @@ function resetFalls() {
 }
 function updateFalls(el, dt) {
   if (!fallOn) return;
-  for (let ph = 0; ph < 4; ph++) if (el >= WARN[ph] && lastPhaseMsg < ph) { lastPhaseMsg = ph; flashMsg(`${PH_NAME[ph]} ${ph === 3 ? 'VAI' : 'vão'} cair em ${WARN_LEN} segundos!`, true, 3); sfx('rumble'); }
+  for (let ph = 0; ph < WARN.length; ph++) if (el >= WARN[ph] && lastPhaseMsg < ph) { lastPhaseMsg = ph; flashMsg(`${PH_NAME[ph]} ${ph === 4 ? 'VAI' : 'vão'} cair em ${WARN_LEN} segundos!`, true, 3); sfx('rumble'); }
   for (const f of FALL) {
     if (f.state === 3) continue;
     const w = WARN[f.ph], fa = w + WARN_LEN;
@@ -339,9 +352,9 @@ function updateFalls(el, dt) {
   }
   warnRingMat.opacity = 0.3 + 0.3 * Math.sin(el * 8);
   for (const im of dirtyIM) im.instanceMatrix.needsUpdate = true; dirtyIM.clear();
-  for (const r of RINGS) { const ph = r.dist > 330 ? 0 : r.dist > 180 ? 1 : 2; r.mesh.visible = el < WARN[ph] + WARN_LEN; }
+  for (const r of RINGS) { const ph = phaseD(r.dist); r.mesh.visible = el < WARN[ph] + WARN_LEN; }
 }
-function nextFallIn(el) { for (let ph = 0; ph < 4; ph++) if (el < WARN[ph] + WARN_LEN) return WARN[ph] + WARN_LEN - el; return 0; }
+function nextFallIn(el) { for (let ph = 0; ph < WARN.length; ph++) if (el < WARN[ph] + WARN_LEN) return WARN[ph] + WARN_LEN - el; return 0; }
 
 // ---------------------------------------------------------------- colisão
 const BODY_R = 0.5, BODY_H = 1.7;
@@ -924,7 +937,15 @@ function makeGiant(i) {
   GIANTS.push(g);
   return g;
 }
-function giantIslands() { return ISL.filter((I, k) => k > 0 && I.R >= 20 && FALL.find(f => f.ref === I).state === 0 && (!fallOn || WARN[phaseOf(FALL.find(f => f.ref === I))] - matchEl() > 15)); }
+function giantIslands() {
+  const all = giantIslandsAll(), tg = giantTargets();
+  if (!tg.length) return all;
+  // metade das vezes nasce numa ilha perto de alguém; senão em qualquer lugar do mapa
+  const lim = Math.random() < 0.6 ? 280 : 420;
+  const near = all.filter(I => tg.some(t => { const d = Math.hypot(t.x - I.c.x, t.z - I.c.z); return d < lim && d > I.R + 20; }));
+  return near.length >= 2 ? near : all;
+}
+function giantIslandsAll() { return ISL.filter((I, k) => k > 0 && I.R >= 17 && I.ring !== 'S' && FALL.find(f => f.ref === I).state === 0 && (!fallOn || WARN[phaseOf(FALL.find(f => f.ref === I))] - matchEl() > 15)); }
 function spawnGiant(g) {
   const list = giantIslands(); if (!list.length) { g.alive = false; g.holder.visible = g.weakM.visible = g.eyes.visible = g.warnM.visible = false; return; }
   const I = list[(g.i * 7 + Math.floor(Math.random() * list.length)) % list.length];
@@ -1472,7 +1493,7 @@ function startSolo(mode, tut) {
   resetFalls(); resetBalloons();
   matchT0 = t0 = performance.now();
   respawn();
-  setupGiants(mode === 'sobre' ? 6 : 5);
+  setupGiants(mode === 'sobre' ? 9 : 8);
   startRun();
   $('c3').classList.toggle('hide', mode !== 'sobre'); $('c1').classList.toggle('hide', mode !== 'treino'); $('c4').classList.toggle('hide', mode !== 'sobre'); $('micHud').classList.add('hide');
   $('bReset').textContent = mode === 'treino' ? 'VOLTAR' : 'SAIR';
@@ -1484,11 +1505,11 @@ function beginOnline(spectate, el, order) {
   resetFalls(); resetBalloons();
   matchT0 = performance.now() - (el || 0) * 1000; t0 = matchT0;
   let idx = 0; if (order) { const o = order.find(x => x[0] === NET.me); if (o) idx = o[1]; }
-  const I = ISL[1 + (idx % 9)], a = idx * 2.4;
+  const I = SPAWN_ISL[idx % SPAWN_ISL.length], a = idx * 2.4;
   const at = new THREE.Vector3(I.c.x + Math.cos(a) * I.R * 0.3, 0, I.c.z + Math.sin(a) * I.R * 0.3); at.y = (islandTop(I, at.x, at.z) ?? I.c.y) + 0.2;
   respawn(at); camYaw = Math.atan2(I.c.x, I.c.z); // olhando para o centro
   for (const r of REM.values()) { r.alive = true; r.seen = false; }
-  setupGiants(6);
+  setupGiants(9);
   startRun();
   if (spectate) { player.alive = false; player.model.visible = false; }
   $('c3').classList.remove('hide'); $('c1').classList.add('hide'); $('c4').classList.remove('hide'); $('micHud').classList.remove('hide');
@@ -1547,7 +1568,7 @@ $('lShare').onclick = () => { const url = location.origin + location.pathname + 
 let last = performance.now(), fpsN = 0, fpsT = 0, aimTick = 0;
 let aimLock = null; const _sp = V();
 // minimapa: gira junto com a câmera; ilhas (vermelhas quando vão cair), gigantes, balões, anéis e jogadores
-const MINI_R = 260;
+const MINI_R = 330;
 function drawMini() {
   const cv = $('mini'), x = cv.getContext('2d'), W = cv.width, H = W / 2, k = H / MINI_R;
   x.clearRect(0, 0, W, W); x.save(); x.beginPath(); x.arc(H, H, H, 0, 6.29); x.clip();
@@ -1639,7 +1660,7 @@ player.p.copy(SPAWN);
 requestAnimationFrame(frame);
 loadHero().then(() => {
   HOOK_ALL = HOOK.slice();
-  for (let i = 0; i < 6; i++) { const g = makeGiant(i); g.holder.visible = g.weakM.visible = g.eyes.visible = g.warnM.visible = false; HOOK_ALL.push(...g.proxies); }
+  for (let i = 0; i < 9; i++) { const g = makeGiant(i); g.holder.visible = g.weakM.visible = g.eyes.visible = g.warnM.visible = false; HOOK_ALL.push(...g.proxies); }
   $('load').textContent = '';
   player.model.position.copy(SPAWN);
   if (new URLSearchParams(location.search).get('sala')) { showScreen('online'); $('nm').value = localStorage.getItem('cp_nm') || ''; }
