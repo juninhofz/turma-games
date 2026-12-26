@@ -1,10 +1,14 @@
 'use strict';
 /**
- * CÉU PARTIDO (pasta ilha-zero) — servidor. Etapa 1: teste de movimento com ganchos.
+ * CÉU PARTIDO (pasta ilha-zero) — servidor.
+ * Entrega o jogo e cuida das salas online: cada navegador move o próprio boneco e manda a posição;
+ * o servidor repassa, confere os golpes, conta quem caiu e decide o vencedor.
+ * Os gigantes são simulados pelo dono da sala e repassados aos outros. Voz por WebRTC (só sinalização aqui).
  */
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const { WebSocketServer } = require('ws');
 
 const PORT = process.env.PORT || 3006;
 const PUB = path.join(__dirname, 'public');
@@ -28,5 +32,120 @@ const server = http.createServer((req, res) => {
     res.end(d);
   });
 });
+
+// ------------------------------------------------------------------ salas
+const wss = new WebSocketServer({ server, maxPayload: 32 * 1024 });
+const rooms = new Map();
+const MAX = 10;
+const COLORS = ['#e8473c', '#2f7de1', '#f2b81f', '#22b573', '#9b5de5', '#f07a1a', '#ef5fa7', '#16b8d4', '#7fc241', '#eaeaea'];
+const rid = (n) => Array.from({ length: n }, () => 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 36)]).join('');
+const rcode = () => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ'; for (;;) { const c = Array.from({ length: 4 }, () => A[Math.floor(Math.random() * A.length)]).join(''); if (!rooms.has(c)) return c; } };
+const send = (ws, o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
+const bcast = (room, o, except) => { const s = JSON.stringify(o); for (const p of room.players.values()) if (p !== except && p.ws && p.ws.readyState === 1) p.ws.send(s); };
+const clean = (s, n) => String(s || '').replace(/[<>]/g, '').trim().slice(0, n);
+const num = (v) => (typeof v === 'number' && isFinite(v) ? v : 0);
+const now = () => Date.now() / 1000;
+
+function roomInfo(room) {
+  return {
+    t: 'room', code: room.code, host: room.host, phase: room.phase,
+    players: [...room.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, voice: p.voice ? 1 : 0, alive: p.alive ? 1 : 0, kills: p.kills, idx: p.idx }))
+  };
+}
+const pushRoom = (room) => bcast(room, roomInfo(room));
+function pickHost(room) { if (!room.players.has(room.host)) { const first = room.players.values().next().value; room.host = first ? first.id : null; } }
+function checkEnd(room) {
+  if (room.phase !== 'play') return;
+  const alive = [...room.players.values()].filter((p) => p.alive);
+  const solo = room.started <= 1;
+  if ((solo && alive.length === 0) || (!solo && alive.length <= 1)) {
+    room.phase = 'end';
+    const win = alive[0];
+    bcast(room, { t: 'end', win: win ? win.id : null, name: win ? win.name : null, kills: [...room.players.values()].map((p) => [p.name, p.kills, p.color]) });
+    pushRoom(room);
+  }
+}
+function leave(room, me) {
+  room.players.delete(me.id);
+  bcast(room, { t: 'bye', id: me.id });
+  if (!room.players.size) { rooms.delete(room.code); return; }
+  pickHost(room);
+  checkEnd(room);
+  pushRoom(room);
+}
+
+wss.on('connection', (ws) => {
+  let room = null, me = null;
+  ws.on('message', (raw) => {
+    let m; try { m = JSON.parse(raw); } catch { return; }
+    if (!m || typeof m.t !== 'string') return;
+    if (m.t === 'hello') {
+      if (room) return;
+      const name = clean(m.name, 14) || 'Jogador';
+      if (m.create) { room = { code: rcode(), host: null, phase: 'lobby', players: new Map(), started: 0, t0: 0 }; rooms.set(room.code, room); }
+      else {
+        room = rooms.get(String(m.code || '').toUpperCase().trim());
+        if (!room) { room = null; return send(ws, { t: 'err', msg: 'Sala não encontrada. Confira o código.' }); }
+        if (room.players.size >= MAX) { room = null; return send(ws, { t: 'err', msg: 'A sala está cheia.' }); }
+      }
+      const used = new Set([...room.players.values()].map((p) => p.color));
+      me = { id: rid(6), name, ws, color: COLORS.find((c) => !used.has(c)) || COLORS[0], voice: false, alive: room.phase !== 'play', kills: 0, idx: room.players.size, last: null, lastHitT: 0, hitBy: null };
+      if (room.phase === 'play') me.alive = false; // entra assistindo
+      room.players.set(me.id, me);
+      pickHost(room);
+      send(ws, { t: 'joined', me: me.id, code: room.code, phase: room.phase, el: room.phase === 'play' ? now() - room.t0 : 0 });
+      pushRoom(room);
+      return;
+    }
+    if (!room || !me) return;
+    switch (m.t) {
+      case 'start': {
+        if (me.id !== room.host || room.phase === 'play') return;
+        room.phase = 'play'; room.t0 = now(); room.started = room.players.size;
+        let i = 0; for (const p of room.players.values()) { p.alive = true; p.kills = 0; p.idx = i++; p.hitBy = null; }
+        bcast(room, { t: 'start', order: [...room.players.values()].map((p) => [p.id, p.idx]) });
+        pushRoom(room);
+        break;
+      }
+      case 'lobby': if (me.id === room.host && room.phase === 'end') { room.phase = 'lobby'; for (const p of room.players.values()) p.alive = true; pushRoom(room); bcast(room, { t: 'lobby' }); } break;
+      case 'st': {
+        if (!Array.isArray(m.p) || m.p.length !== 3) return;
+        me.last = m.p.map(num);
+        bcast(room, { t: 'st', id: me.id, p: me.last, v: Array.isArray(m.v) ? m.v.map(num) : [0, 0, 0], y: num(m.y), a: String(m.a || '').slice(0, 24), h: Array.isArray(m.h) ? m.h.slice(0, 2) : [0, 0], l: num(m.l), b: num(m.b), hp: num(m.hp), sp: num(m.sp) }, me);
+        break;
+      }
+      case 'hit': {
+        const to = room.players.get(m.to);
+        if (room.phase !== 'play' || !to || to === me || !me.alive || !to.alive || !me.last || !to.last) return;
+        const t = now(); if (t - me.lastHitT < 0.45) return;
+        const d = Math.hypot(me.last[0] - to.last[0], me.last[1] - to.last[1], me.last[2] - to.last[2]);
+        if (d > 10) return;
+        me.lastHitT = t; to.hitBy = { id: me.id, t };
+        const dir = Array.isArray(m.dir) ? m.dir.map(num) : [0, 0, 1];
+        send(to.ws, { t: 'hurt', from: me.id, dir, dmg: 30 });
+        bcast(room, { t: 'fx', k: 'hit', p: to.last });
+        break;
+      }
+      case 'dead': {
+        if (room.phase !== 'play' || !me.alive) return;
+        me.alive = false;
+        let by = null;
+        if (me.hitBy && now() - me.hitBy.t < 10) { const k = room.players.get(me.hitBy.id); if (k) { k.kills++; by = k.name; } }
+        bcast(room, { t: 'feed', who: me.name, by, how: m.how === 'hp' ? 'hp' : m.how === 'giant' ? 'giant' : 'fall' });
+        pushRoom(room);
+        checkEnd(room);
+        break;
+      }
+      case 'gs': if (me.id === room.host && Array.isArray(m.g)) bcast(room, { t: 'gs', g: m.g.slice(0, 12) }, me); break;
+      case 'gk': if (room.phase === 'play' && typeof m.i === 'number') { bcast(room, { t: 'gk', i: m.i | 0, by: me.id, name: me.name }); } break;
+      case 'voice': me.voice = !!m.on; pushRoom(room); break;
+      case 'rtc': { const to = room.players.get(m.to); if (to && to.ws && to !== me && m.d && typeof m.d === 'object') send(to.ws, { t: 'rtc', from: me.id, d: m.d }); break; }
+    }
+  });
+  ws.on('close', () => { if (room && me) leave(room, me); });
+});
+setInterval(() => { for (const ws of wss.clients) { if (ws.isAlive === false) { ws.terminate(); continue; } ws.isAlive = false; try { ws.ping(); } catch {} } }, 30000);
+wss.on('connection', (ws) => { ws.isAlive = true; ws.on('pong', () => { ws.isAlive = true; }); });
+
 server.listen(PORT, () => console.log('CÉU PARTIDO em http://localhost:' + PORT));
 module.exports = server;
