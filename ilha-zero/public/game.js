@@ -470,10 +470,10 @@ async function loadHero() {
   play('Idle_Loop', 0);
 }
 // cópia do boneco com outra cor (jogadores online e gigantes)
-function cloneChar(color, giant = false) {
+function cloneChar(color, giant = false, gc = ['#b98068', '#7d4c3c']) {
   const root = SkeletonUtils.clone(HERO);
   const bones = {}, kill = [];
-  const suit = toon(giant ? '#b98068' : color), joints = toon(giant ? '#7d4c3c' : '#e8b48a');
+  const suit = toon(giant ? gc[0] : color), joints = toon(giant ? gc[1] : '#e8b48a');
   root.traverse((o) => {
     if (o.isBone) bones[o.name] = o;
     if (giant && o.userData.gear) kill.push(o);
@@ -758,7 +758,7 @@ function physics(dt) {
   // ---- correr na parede
   if (wall.hit) P.wallGrace = 0.2; else P.wallGrace = (P.wallGrace || 0) - dt;
   if (!P.grounded && (wall.hit || (P.wallrun && P.wallGrace > 0)) && att.length === 0 && hsp > 8 && P.wallCool <= 0 && P.wallT < 1.7) {
-    if (!P.wallrun) { P.wallrun = true; if (v.y < 0) v.y *= 0.3; sfx('jump'); }
+    if (!P.wallrun) { P.wallrun = true; if (v.y < 0) v.y *= 0.3; sfx('jump'); if (hsp > 14) chainAdd(15, 'PAREDE'); }
     P.wallT += dt; stats.wallT += dt;
     if (wall.hit) P.wallN = (P.wallN || V()).copy(wall.n);
     wall.n.copy(P.wallN);
@@ -840,7 +840,7 @@ function trySpin() {
   const P = player;
   if (!input.spinEdge) return; input.spinEdge = false;
   if (!P.alive || P.spinCool > 0) return;
-  P.spinT = 0.38; P.spinCool = 0.75; P.spinHit.clear(); stats.spins++;
+  P.spinT = 0.38; P.spinCool = 0.75; P.parryT = 0.5; P.spinHit.clear(); stats.spins++;
   P.gas = Math.max(0, P.gas - 3);
   if (!P.grounded) { camBasis(); P.v.addScaledVector(_fwd, 6); }
   P.slashT = 0.4; P.slashN = 2;
@@ -848,7 +848,7 @@ function trySpin() {
 }
 function updateSpin(dt) {
   const P = player;
-  P.spinCool -= dt;
+  P.spinCool -= dt; P.parryT = (P.parryT || 0) - dt;
   trySpin();
   if (P.spinT > 0) {
     P.spinT -= dt;
@@ -893,10 +893,18 @@ const GIANTS = [];
 const weakMat = new THREE.MeshBasicMaterial({ color: 0xff8a1e });
 const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffe27a });
 const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
+// três tipos: o comum, o corredor (pequeno, rápido, persegue de longe) e o bruto (enorme, lento, bate forte)
+const GTYPE = [
+  { nome: 'GIGANTE', S: 7.8, w: 1, cor: ['#b98068', '#7d4c3c'], walk: 0.32, chase: 0.5, alcance: 75, dano: 35, anim: 0.62, area: 1, pts: 100 },
+  { nome: 'CORREDOR', S: 5.6, w: 0.82, cor: ['#8d9c64', '#56613a'], walk: 0.5, chase: 1.05, alcance: 115, dano: 25, anim: 0.85, area: 0.9, pts: 150 },
+  { nome: 'BRUTO', S: 10.8, w: 1.3, cor: ['#9c6f93', '#5d3a57'], walk: 0.24, chase: 0.36, alcance: 70, dano: 50, anim: 0.5, area: 1.35, pts: 200 },
+];
+const warnAtkMat = new THREE.MeshBasicMaterial({ color: 0xff1a0a, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false });
 function makeGiant(i) {
-  const c = cloneChar(0, true);
-  const S = 7.5 + (i % 3) * 0.8;
-  c.root.scale.setScalar(S);
+  const T = GTYPE[i % 3];
+  const c = cloneChar(0, true, T.cor);
+  const S = T.S;
+  c.root.scale.set(S * T.w, S, S * T.w);
   c.holder.traverse(o => { if (o.isMesh) o.castShadow = true; });
   scene.add(c.holder);
   // partes que o gancho prende (presas nos ossos)
@@ -907,19 +915,23 @@ function makeGiant(i) {
   }
   const weakM = new THREE.Mesh(new THREE.OctahedronGeometry(0.75, 0), weakMat);
   const weakO = new THREE.Mesh(weakM.geometry, outlineMat(0.08, 0x5a1a00)); weakM.add(weakO);
-  const eyes = new THREE.Group(); for (const sd of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 6), eyeMat); e.position.set(sd * 0.45, 0, 0); eyes.add(e); }
-  scene.add(weakM, eyes);
-  const g = { i, S, ...c, proxies, weakM, eyes, weak: V(), p: V(), yaw: 0, isl: null, alive: false, state: 'idle', t: 0, atkT: 0, hitDone: false, tgt: V(), deadT: 0, net: null };
+  const eyeM = eyeMat.clone();
+  const eyes = new THREE.Group(); for (const sd of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 6), eyeM); e.position.set(sd * 0.45, 0, 0); eyes.add(e); }
+  // aviso do soco: mancha vermelha no chão onde o golpe vai cair
+  const warnM = new THREE.Mesh(new THREE.CircleGeometry(1, 28).rotateX(-Math.PI / 2), warnAtkMat.clone()); warnM.visible = false; warnM.renderOrder = 2;
+  const warnEdge = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff1a0a, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false })); warnEdge.position.y = 0.02; warnM.add(warnEdge);
+  scene.add(weakM, eyes, warnM);
+  const g = { i, S, T, eyeM, warnM, stunT: 0, ...c, proxies, weakM, eyes, weak: V(), p: V(), yaw: 0, isl: null, alive: false, state: 'idle', t: 0, atkT: 0, hitDone: false, tgt: V(), deadT: 0, net: null };
   GIANTS.push(g);
   return g;
 }
 function giantIslands() { return ISL.filter((I, k) => k > 0 && I.R >= 20 && FALL.find(f => f.ref === I).state === 0 && (!fallOn || WARN[phaseOf(FALL.find(f => f.ref === I))] - matchEl() > 15)); }
 function spawnGiant(g) {
-  const list = giantIslands(); if (!list.length) { g.alive = false; g.holder.visible = g.weakM.visible = g.eyes.visible = false; return; }
+  const list = giantIslands(); if (!list.length) { g.alive = false; g.holder.visible = g.weakM.visible = g.eyes.visible = g.warnM.visible = false; return; }
   const I = list[(g.i * 7 + Math.floor(Math.random() * list.length)) % list.length];
   const a = Math.random() * 6.28, d = Math.random() * I.R * 0.4;
   g.isl = I; g.p.set(I.c.x + Math.cos(a) * d, 0, I.c.z + Math.sin(a) * d); g.p.y = islandTop(I, g.p.x, g.p.z) ?? I.c.y;
-  g.alive = true; g.state = 'idle'; g.t = 0; g.yaw = Math.random() * 6.28; g.holder.visible = g.weakM.visible = g.eyes.visible = true;
+  g.alive = true; g.state = 'idle'; g.t = 0; g.stunT = 0; g.yaw = Math.random() * 6.28; g.holder.visible = g.weakM.visible = g.eyes.visible = true;
   g.holder.position.copy(g.p);
   playOn(g.an, 'Idle_Loop', 0, 0.5);
 }
@@ -941,10 +953,13 @@ function updateGiant(g, dt) {
       else {
         g.p.y = y;
         // escolhe alvo: jogador perto, senão passeia
-        let best = null, bd = 75;
+        const Tg = g.T, af = Tg.anim / 0.62, fase = fallOn ? 1 + 0.12 * Math.max(0, lastPhaseMsg + 1) : 1;
+        let best = null, bd = Tg.alcance;
         for (const t of giantTargets()) { const d = Math.hypot(t.x - g.p.x, t.z - g.p.z); if (d < bd && t.y < g.p.y + g.S * 3) { bd = d; best = t; } }
-        if (g.state === 'atk') {
-          g.atkT += dt;
+        if (g.state === 'stun') {
+          g.stunT -= dt; if (g.stunT <= 0) { g.state = 'idle'; g.t = 0; }
+        } else if (g.state === 'atk') {
+          g.atkT += dt * af;
           if (g.atkT > 2.3) { g.state = 'walk'; g.t = 0; }
         } else {
           if (best) { g.tgt.set(best.x, 0, best.z); if (bd < g.S * 1.35 && Math.abs(best.y - (g.p.y + g.S)) < g.S * 1.2) { g.state = 'atk'; g.atkT = 0; g.hitDone = false; } else g.state = 'walk'; }
@@ -956,8 +971,8 @@ function updateGiant(g, dt) {
             if (td < 2) { g.state = 'idle'; g.t = 0; }
             else {
               const want = Math.atan2(tx, tz); let d = want - g.yaw; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
-              g.yaw += clamp(d, -dt * 0.9, dt * 0.9);
-              const sp = (best ? 0.5 : 0.32) * g.S;
+              g.yaw += clamp(d, -dt * (0.9 + (Tg.chase > 0.8 ? 0.8 : 0)), dt * (0.9 + (Tg.chase > 0.8 ? 0.8 : 0)));
+              const sp = (best ? Tg.chase : Tg.walk) * g.S * fase;
               if (Math.abs(d) < 1.2) { g.p.x += Math.sin(g.yaw) * sp * dt; g.p.z += Math.cos(g.yaw) * sp * dt; }
               g.spd = sp;
             }
@@ -970,14 +985,15 @@ function updateGiant(g, dt) {
     // posição vinda do dono da sala
     const n = g.net; g.p.x += (n[0] - g.p.x) * Math.min(1, dt * 6); g.p.y += (n[1] - g.p.y) * Math.min(1, dt * 6); g.p.z += (n[2] - g.p.z) * Math.min(1, dt * 6);
     let d = n[3] - g.yaw; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; g.yaw += d * Math.min(1, dt * 6);
-    const st = ['idle', 'walk', 'atk', 'dead'][n[4]] || 'idle';
+    const st = ['idle', 'walk', 'atk', 'dead', 'stun'][n[4]] || 'idle';
     if (st === 'atk' && g.state !== 'atk') { g.atkT = 0; g.hitDone = false; }
-    if (st === 'atk') g.atkT += dt;
-    g.state = st; g.alive = n[5] === 1; g.spd = 0.4 * g.S;
+    if (st === 'atk') g.atkT += dt * g.T.anim / 0.62;
+    g.state = st; g.alive = n[5] === 1; g.spd = (st === 'walk' ? g.T.chase : 0.3) * g.S;
   }
   // animação
   if (!g.alive) playOn(g.an, 'Death01', 0.3, 0.6);
-  else if (g.state === 'atk') playOn(g.an, 'Sword_Attack', 0.25, 0.62);
+  else if (g.state === 'stun') playOn(g.an, 'Hit_Chest', 0.2, 0.35);
+  else if (g.state === 'atk') playOn(g.an, 'Sword_Attack', 0.25, g.T.anim);
   else if (g.state === 'walk') playOn(g.an, 'Walk_Loop', 0.4, clamp((g.spd || 2.5) / (1.3 * g.S) * 1.6, 0.2, 0.9));
   else playOn(g.an, 'Idle_Loop', 0.4, 0.5);
   g.an.mixer.update(dt);
@@ -990,6 +1006,16 @@ function updateGiant(g, dt) {
   g.weak.x += bx * g.S * 0.13; g.weak.z += bz * g.S * 0.13; g.weak.y += g.S * 0.02;
   g.weakM.position.copy(g.weak); g.weakM.rotation.y += dt * 2; g.weakM.scale.setScalar(1 + 0.15 * Math.sin(performance.now() / 150));
   g.weakM.visible = g.alive;
+  if (g.state === 'stun') g.weakM.scale.setScalar(1.7 + 0.3 * Math.sin(performance.now() / 90));
+  const prep = g.alive && g.state === 'atk' && g.atkT < 1.5;
+  g.eyeM.color.setHex(prep ? 0xff2a1a : g.state === 'stun' ? 0x9ad8ff : 0xffe27a);
+  g.warnM.visible = prep;
+  if (prep) {
+    const r = g.S * 1.05 * g.T.area, fx = Math.sin(g.yaw), fz = Math.cos(g.yaw);
+    const gy = (g.isl && islandTop(g.isl, g.p.x + fx * g.S * 0.9, g.p.z + fz * g.S * 0.9)) ?? g.p.y;
+    g.warnM.position.set(g.p.x + fx * g.S * 0.9, gy + 0.25, g.p.z + fz * g.S * 0.9); g.warnM.scale.setScalar(r * (0.4 + 0.6 * Math.min(1, g.atkT / 0.95)));
+    g.warnM.material.opacity = g.atkT < 0.95 ? 0.3 + 0.15 * Math.sin(g.atkT * 30) : 0.55;
+  }
   if (head) { head.getWorldPosition(g.eyes.position); g.eyes.position.x -= bx * g.S * 0.11; g.eyes.position.z -= bz * g.S * 0.11; g.eyes.position.y += g.S * 0.03; g.eyes.rotation.y = g.yaw; g.eyes.scale.setScalar(g.S / 8); g.eyes.visible = g.alive; }
   // golpe do gigante contra o meu boneco
   if (g.alive && g.state === 'atk' && !g.hitDone && g.atkT > 0.95 && g.atkT < 1.5 && player.alive) {
@@ -997,8 +1023,17 @@ function updateGiant(g, dt) {
     const hand = g.bones.hand_r; hand.getWorldPosition(_tmp);
     _c.set(player.p.x, player.p.y + 1, player.p.z);
     const rx = _c.x - g.p.x, rz = _c.z - g.p.z, fw = rx * Math.sin(g.yaw) + rz * Math.cos(g.yaw), lat = rx * Math.cos(g.yaw) - rz * Math.sin(g.yaw), up = _c.y - g.p.y;
-    const inArc = fw > 0 && fw < g.S * 1.7 && Math.abs(lat) < g.S * 1.0 && up < g.S * 1.25;
-    if (inArc || _tmp.distanceTo(_c) < g.S * 0.55) { g.hitDone = true; const dir = new THREE.Vector3(Math.sin(g.yaw), 0.35, Math.cos(g.yaw)).normalize(); hurt(35, dir, 'giant'); flashMsg('O gigante te acertou!', true, 1.2); }
+    const A = g.T.area, inArc = fw > 0 && fw < g.S * 1.7 * A && Math.abs(lat) < g.S * A && up < g.S * 1.25;
+    if (inArc || _tmp.distanceTo(_c) < g.S * 0.55) {
+      g.hitDone = true;
+      if (player.spinT > 0 || player.parryT > 0) {
+        // defendeu com o giro: sem dano e o gigante fica tonto, com a nuca exposta
+        hitstop = 0.18; shake = Math.max(shake, 0.4); sfx('parry'); burst(_tmp, 0.55, 24);
+        if (SIM()) { g.state = 'stun'; g.stunT = 3; }
+        flashMsg('DEFENDEU! O gigante ficou tonto', false, 1.6); chainAdd(50, 'DEFESA');
+        const dir = new THREE.Vector3(-Math.sin(g.yaw), 0.6, -Math.cos(g.yaw)).normalize(); player.v.addScaledVector(dir, 8);
+      } else { const dir = new THREE.Vector3(Math.sin(g.yaw), 0.35, Math.cos(g.yaw)).normalize(); hurt(g.T.dano, dir, 'giant'); flashMsg(g.T.nome === 'GIGANTE' ? 'O gigante te acertou!' : `O ${g.T.nome.toLowerCase()} te acertou!`, true, 1.2); }
+    }
   }
 }
 function updateGiantSpheres() {
@@ -1013,10 +1048,12 @@ function killGiant(g, mine) {
   if (!g.alive) return;
   if (MODE === 'online' && !SIM()) { netSend({ t: 'gk', i: g.i }); g.alive = false; }
   else { g.alive = false; g.deadT = 0; g.state = 'dead'; if (MODE === 'online') netSend({ t: 'gk', i: g.i }); }
+  g.warnM.visible = false;
   if (mine) {
-    giantKills++; score += 100; tutFlag('giant');
+    giantKills++; tutFlag('giant');
+    const pts = chainAdd(g.T.pts, g.T.nome);
     player.gas = 100; hitstop = 0.14; shake = Math.max(shake, 0.5);
-    flashMsg('GIGANTE DERRUBADO! +100', false, 1.6);
+    flashMsg(`${g.T.nome} DERRUBADO! +${pts}`, false, 1.6);
     sfx('kill');
   }
   burst(g.weak, 0.07, 40);
@@ -1025,17 +1062,36 @@ function killGiant(g, mine) {
 // ---------------------------------------------------------------- balões, anéis e efeitos
 let popped = 0, t0 = 0, tEnd = 0, combo = 0, comboT = 0;
 const shards = [];
+// combo: cada ação seguida (balão, anel, gigante, defesa, parede) aumenta o multiplicador.
+// Ficar parado no chão por mais de 1 segundo encerra o combo.
+let chainN = 0, chainT = 0, chainGround = 0, chainPts = 0, bestChain = 0;
+function chainAdd(pts, label) {
+  chainN++; chainT = 5; chainGround = 0;
+  const mult = Math.min(1 + (chainN - 1) * 0.5, 5);
+  const got = Math.round(pts * mult); score += got; chainPts += got;
+  bestChain = Math.max(bestChain, chainN);
+  const c = $('combo'); c.innerHTML = chainN > 1 ? `${esc(label)} <span>x${mult.toFixed(1).replace('.0', '')}</span><small>COMBO ${chainN} · +${chainPts}</small>` : `${esc(label)} <small>+${got}</small>`; c.style.opacity = 1;
+  c.classList.remove('pulse'); void c.offsetWidth; c.classList.add('pulse');
+  return got;
+}
+function updateChain(dt) {
+  if (chainT <= 0) return;
+  chainT -= dt;
+  if (player.grounded && !player.sliding) chainGround += dt; else chainGround = 0;
+  if (chainT <= 0 || chainGround > 1 || !player.alive) {
+    if (chainN >= 3) flashMsg(`COMBO DE ${chainN}! +${chainPts}`, false, 1.4);
+    chainN = 0; chainT = 0; chainPts = 0; $('combo').style.opacity = 0;
+  }
+}
 function popBalloon(b, i) {
   if (!b.alive) return;
   b.alive = false; popped++;
   const [m, o] = scene.userData.bal; const m4 = new THREE.Matrix4().makeScale(0, 0, 0); m.setMatrixAt(i, m4); o.setMatrixAt(i, m4); m.instanceMatrix.needsUpdate = o.instanceMatrix.needsUpdate = true;
   player.gas = Math.min(100, player.gas + 20);
-  combo = comboT > 0 ? combo + 1 : 1; comboT = 3.2;
-  const c = $('combo'); c.textContent = combo > 1 ? `CORTE x${combo}` : 'CORTE!'; c.style.opacity = 1;
   hitstop = 0.07; shake = Math.max(shake, 0.2);
   player.slashT = Math.max(player.slashT, 0.45); player.slashN = (player.slashN + 1) % 3;
   burst(b.c, b.hue); sfx('pop');
-  score += 10; tutFlag('balloon');
+  chainAdd(10, 'CORTE'); tutFlag('balloon');
   if (MODE === 'treino' && popped >= BALLOONS.length) finishTreino();
 }
 const shardMesh = new THREE.InstancedMesh(new THREE.TetrahedronGeometry(0.35), new THREE.MeshBasicMaterial({ color: 0xffffff }), 220);
@@ -1078,12 +1134,12 @@ function updateWorld(dt, now) {
     r.mesh.rotateZ(dt * 0.8); r.cool -= dt;
     if (player.alive && r.cool <= 0 && r.c.distanceTo(_c) < 7.2) {
       const side = _tmp.subVectors(_c, r.c).dot(r.n);
-      if (Math.abs(side) < 3) { const dir = player.v.dot(r.n) >= 0 ? 1 : -1; player.v.addScaledVector(r.n, dir * 26); player.v.y += 3; player.gas = Math.min(100, player.gas + 25); r.cool = 1.5; shake = Math.max(shake, 0.18); sfx('ring'); flashMsg('IMPULSO!'); }
+      if (Math.abs(side) < 3) { const dir = player.v.dot(r.n) >= 0 ? 1 : -1; player.v.addScaledVector(r.n, dir * 26); player.v.y += 3; player.gas = Math.min(100, player.gas + 25); r.cool = 1.5; shake = Math.max(shake, 0.18); sfx('ring'); chainAdd(20, 'IMPULSO'); }
     }
   }
   // cortar o cristal passando bem rápido também vale
   if (player.alive && sp > 22) for (const g of GIANTS) if (g.alive && g.weak.distanceTo(_c) < 3.4) killGiant(g, true);
-  if (comboT > 0) { comboT -= dt; if (comboT <= 0) { $('combo').style.opacity = 0; combo = 0; } }
+  updateChain(dt);
 }
 let msgT = 0;
 function flashMsg(t, red = false, dur = 1.2) { const m = $('msg'); m.textContent = t; m.classList.toggle('red', red); m.style.opacity = 1; msgT = dur; }
@@ -1185,6 +1241,7 @@ function sfx(k) {
   if (k === 'hit') { tone(220, 70, 0.2, 0.4, 'square'); noise(2000, 0.12, 0.3); }
   if (k === 'hurt') { tone(160, 50, 0.35, 0.45, 'square'); noise(600, 0.3, 0.35); }
   if (k === 'kill') { tone(90, 30, 0.9, 0.6); noise(300, 0.7, 0.4); tone(900, 1800, 0.5, 0.12, 'triangle'); }
+  if (k === 'parry') { tone(1200, 2400, 0.3, 0.25, 'triangle'); tone(600, 300, 0.25, 0.3, 'square'); noise(4000, 0.2, 0.3); }
   if (k === 'down') { tone(400, 60, 1.0, 0.3, 'triangle'); }
   if (k === 'rumble') { tone(55, 35, 2.2, 0.5); noise(150, 2.2, 0.5); }
 }
@@ -1306,7 +1363,7 @@ function netTick(dt) {
     stT = 0; const P = player, r2 = (n) => Math.round(n * 100) / 100;
     netSend({ t: 'st', p: [r2(P.p.x), r2(P.p.y), r2(P.p.z)], v: [r2(P.v.x), r2(P.v.y), r2(P.v.z)], y: r2(P.yaw), a: player.an.cur, l: r2(P.lean), b: r2(P.bank), hp: Math.round(P.hp), sp: P.spinT > 0 ? 1 : 0, h: hooks.map(h => h.state === 'att' || h.state === 'fly' ? [r2(h.head.x), r2(h.head.y), r2(h.head.z)] : 0) });
   }
-  if (SIM() && gsT > 0.12) { gsT = 0; netSend({ t: 'gs', g: GIANTS.map(g => [Math.round(g.p.x * 10) / 10, Math.round(g.p.y * 10) / 10, Math.round(g.p.z * 10) / 10, Math.round(g.yaw * 100) / 100, !g.alive ? 3 : g.state === 'atk' ? 2 : g.state === 'walk' ? 1 : 0, g.alive ? 1 : 0]) }); }
+  if (SIM() && gsT > 0.12) { gsT = 0; netSend({ t: 'gs', g: GIANTS.map(g => [Math.round(g.p.x * 10) / 10, Math.round(g.p.y * 10) / 10, Math.round(g.p.z * 10) / 10, Math.round(g.yaw * 100) / 100, !g.alive ? 3 : g.state === 'stun' ? 4 : g.state === 'atk' ? 2 : g.state === 'walk' ? 1 : 0, g.alive ? 1 : 0]) }); }
 }
 // voz
 const MIC_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="#2BD98A"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
@@ -1398,14 +1455,14 @@ function respawn(at) {
 }
 function resetBalloons() { const [m, o] = scene.userData.bal; BALLOONS.forEach((b) => { b.alive = true; }); popped = 0; m.instanceMatrix.needsUpdate = o.instanceMatrix.needsUpdate = true; }
 function setupGiants(n) {
-  for (const g of GIANTS) { g.alive = false; g.holder.visible = g.weakM.visible = g.eyes.visible = false; g.net = null; }
+  for (const g of GIANTS) { g.alive = false; g.holder.visible = g.weakM.visible = g.eyes.visible = g.warnM.visible = false; g.net = null; }
   while (GIANTS.length < n) makeGiant(GIANTS.length);
   for (let i = 0; i < n; i++) if (SIM()) spawnGiant(GIANTS[i]);
 }
 function startRun() {
   audioInit();
   showScreen(null); $('hud').classList.remove('hide'); if (TOUCH) $('touch').classList.remove('hide');
-  running = true; last = performance.now(); score = 0; giantKills = 0; combo = 0; tEnd = 0;
+  running = true; last = performance.now(); score = 0; giantKills = 0; combo = 0; tEnd = 0; chainN = 0; chainT = 0; chainPts = 0; bestChain = 0; $('combo').style.opacity = 0;
   if (!TOUCH) { cvs.requestPointerLock && cvs.requestPointerLock(); setTimeout(() => $('tips').classList.add('hide'), 25000); $('tips').classList.remove('hide'); }
   if (TOUCH && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
 }
@@ -1465,7 +1522,7 @@ function leaveToMenu() {
   stopRun(); MODE = 'treino';
   if (NET.ws) { const w = NET.ws; NET.ws = null; try { w.close(); } catch {} }
   voiceLeave(); for (const id of [...REM.keys()]) removeRemote(id); NET.room = null;
-  for (const g of GIANTS) { g.holder.visible = g.weakM.visible = g.eyes.visible = false; g.alive = false; }
+  for (const g of GIANTS) { g.holder.visible = g.weakM.visible = g.eyes.visible = g.warnM.visible = false; g.alive = false; }
   history.replaceState(null, '', location.pathname);
   showScreen('menu');
 }
@@ -1490,6 +1547,36 @@ $('lShare').onclick = () => { const url = location.origin + location.pathname + 
 // ---------------------------------------------------------------- laço principal
 let last = performance.now(), fpsN = 0, fpsT = 0, aimTick = 0;
 let aimLock = null; const _sp = V();
+// minimapa: gira junto com a câmera; ilhas (vermelhas quando vão cair), gigantes, balões, anéis e jogadores
+const MINI_R = 260;
+function drawMini() {
+  const cv = $('mini'), x = cv.getContext('2d'), W = cv.width, H = W / 2, k = H / MINI_R;
+  x.clearRect(0, 0, W, W); x.save(); x.beginPath(); x.arc(H, H, H, 0, 6.29); x.clip();
+  const px = player.alive ? player.p.x : camera.position.x, pz = player.alive ? player.p.z : camera.position.z;
+  const cs = Math.cos(camYaw), sn = Math.sin(camYaw);
+  const to = (wx, wz) => { const dx = wx - px, dz = wz - pz; return [H + (dx * cs - dz * sn) * k, H + (dx * sn + dz * cs) * k]; };
+  const el = MODE === 'treino' ? 0 : matchEl();
+  for (const I of ISL) {
+    const f = I.fall || (I.fall = FALL.find(q => q.ref === I));
+    if (f && f.state >= 2) continue;
+    const [sx, sy] = to(I.c.x, I.c.z), r = I.R * k; if (sx < -r || sy < -r || sx > W + r || sy > W + r) continue;
+    const warn = f && f.state === 1;
+    x.fillStyle = warn ? (Math.sin(el * 10) > 0 ? '#ff4a3d' : '#8a2a24') : (I.c.y > player.p.y + 25 ? '#6f9a55' : '#86b866');
+    x.beginPath(); x.arc(sx, sy, Math.max(2, r), 0, 6.29); x.fill();
+  }
+  if (MODE === 'treino') { x.fillStyle = '#ff7b93'; for (const b of BALLOONS) if (b.alive) { const [sx, sy] = to(b.c.x, b.c.z); x.fillRect(sx - 1.5, sy - 1.5, 3, 3); } }
+  x.strokeStyle = '#6ff6ff'; x.lineWidth = 2; for (const r of RINGS) if (r.mesh.visible) { const [sx, sy] = to(r.c.x, r.c.z); x.beginPath(); x.arc(sx, sy, 3, 0, 6.29); x.stroke(); }
+  for (const g of GIANTS) if (g.alive && g.holder.visible) {
+    let [sx, sy] = to(g.p.x, g.p.z); const dd = Math.hypot(sx - H, sy - H), edge = dd > H - 7;
+    if (edge) { sx = H + (sx - H) / dd * (H - 7); sy = H + (sy - H) / dd * (H - 7); }
+    x.fillStyle = g.state === 'stun' ? '#9ad8ff' : g.state === 'atk' ? '#ff3b2f' : '#ff9a3d'; x.strokeStyle = '#2a1410'; x.lineWidth = 1.5;
+    x.beginPath(); x.arc(sx, sy, (edge ? 3.5 : 3 + g.T.S * 0.35), 0, 6.29); x.fill(); x.stroke();
+  }
+  if (MODE === 'online') for (const r of REM.values()) if (r.alive && r.seen) { const [sx, sy] = to(r.dp.x, r.dp.z); x.fillStyle = r.color || '#fff'; x.strokeStyle = '#fff'; x.lineWidth = 1.5; x.beginPath(); x.arc(sx, sy, 4.5, 0, 6.29); x.fill(); x.stroke(); }
+  x.restore();
+  // eu: seta no meio apontando para onde a câmera olha
+  x.fillStyle = '#fff'; x.strokeStyle = '#0b1f3d'; x.lineWidth = 2; x.beginPath(); x.moveTo(H, H - 9); x.lineTo(H + 6, H + 6); x.lineTo(H, H + 2); x.lineTo(H - 6, H + 6); x.closePath(); x.fill(); x.stroke();
+}
 // círculo laranja em cima do inimigo travado (ou do que o gancho está puxando)
 function drawLock() {
   const el = $('lock'), h = hooks[0];
@@ -1525,11 +1612,12 @@ function frame(now) {
     netTick(dt);
     if (++aimTick % 3 === 0) { const a = player.alive && findAim(); $('cross').classList.toggle('ok', !!a); $('cross').classList.toggle('weak', !!a && (!!a.lock || a.object.material === proxyMat)); aimLock = a && a.lock ? a.lock : null; }
     drawLock();
+    if (aimTick % 3 === 1) drawMini();
     { const on = hooks[0].state === 'att'; $('cL').classList.toggle('on', on); $('cR').classList.toggle('on', on); }
     const g = Math.round(player.gas); $('gasFill').style.width = g + '%'; $('gasFill').classList.toggle('low', g < 25); $('gasPct').textContent = g;
     const hp = Math.round(player.hp); $('hpFill').style.width = hp + '%'; $('hpFill').classList.toggle('low', hp < 35); $('hpPct').textContent = hp;
     $('spd').textContent = Math.round(player.alive ? player.v.length() * 3.6 : 0);
-    if (MODE === 'treino') { $('c1t').textContent = `${popped}/${BALLOONS.length}`; if (!tEnd) $('c2t').textContent = fmt((performance.now() - t0) / 1000); }
+    if (MODE === 'treino') { $('c3t').textContent = score; $('c1t').textContent = `${popped}/${BALLOONS.length}`; if (!tEnd) $('c2t').textContent = fmt((performance.now() - t0) / 1000); }
     else {
       $('c2t').textContent = fmt(el);
       if (MODE === 'sobre') $('c3t').textContent = score + Math.floor(el) * 2;
@@ -1551,12 +1639,12 @@ player.p.copy(SPAWN);
 requestAnimationFrame(frame);
 loadHero().then(() => {
   HOOK_ALL = HOOK.slice();
-  for (let i = 0; i < 6; i++) { const g = makeGiant(i); g.holder.visible = g.weakM.visible = g.eyes.visible = false; HOOK_ALL.push(...g.proxies); }
+  for (let i = 0; i < 6; i++) { const g = makeGiant(i); g.holder.visible = g.weakM.visible = g.eyes.visible = g.warnM.visible = false; HOOK_ALL.push(...g.proxies); }
   $('load').textContent = '';
   player.model.position.copy(SPAWN);
   if (new URLSearchParams(location.search).get('sala')) { showScreen('online'); $('nm').value = localStorage.getItem('cp_nm') || ''; }
 }).catch((e) => { $('load').textContent = 'Erro ao carregar o boneco: ' + e.message; console.error(e); });
 
 // para testes automáticos
-window.CP = { wall, CYL, player, hooks, fireHook, releaseHook, input, respawn, BALLOONS, ISL, RINGS, GIANTS, REM, NET, scene, camera, renderer, findAim, startSolo, stats, T,
+window.CP = { ray, HOOK, wall, CYL, player, hooks, fireHook, releaseHook, input, respawn, BALLOONS, ISL, RINGS, GIANTS, REM, NET, scene, camera, renderer, findAim, startSolo, stats, T,
   setCam: (y, p) => { camYaw = y; camPitch = p; }, get running() { return running; }, get MODE() { return MODE; }, matchEl, setMatchEl: (s) => { matchT0 = performance.now() - s * 1000; }, killGiant, get score() { return score; } };
