@@ -4,7 +4,7 @@
   "private": true,
   "description": "Os 5 jogos num servidor so",
   "scripts": {
-    "build": "npm install --omit=dev --prefix rabisco && npm install --omit=dev --prefix strike-zone && npm install --omit=dev --prefix lobisomem && npm install --omit=dev --prefix duelo-monges && npm install --omit=dev --prefix tombo-turbo && npm install --omit=dev --prefix ilha-zero",
+    "build": "npm install --omit=dev --prefix rabisco && npm install --omit=dev --prefix strike-zone && npm install --omit=dev --prefix lobisomem && npm install --omit=dev --prefix duelo-monges && npm install --omit=dev --prefix tombo-turbo && npm install --omit=dev --prefix ilha-zero && npm install --omit=dev --prefix fogo-livre",
     "start": "node start.js"
   },
   "engines": {

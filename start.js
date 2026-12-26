@@ -3,7 +3,7 @@
 const path = require('path');
 const PUBLIC_PORT = process.env.PORT || 3000;
 const LIST = [
-  ['strike-zone', 3002], ['lobisomem', 3003], ['duelo-monges', 3004], ['tombo-turbo', 3005], ['ilha-zero', 3006],
+  ['strike-zone', 3002], ['lobisomem', 3003], ['duelo-monges', 3004], ['tombo-turbo', 3005], ['ilha-zero', 3006], ['fogo-livre', 3007],
   ['rabisco', PUBLIC_PORT]
 ];
 process.on('uncaughtException', (e) => console.error('erro:', e));
