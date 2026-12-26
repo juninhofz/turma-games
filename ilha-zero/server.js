@@ -49,11 +49,18 @@ const now = () => Date.now() / 1000;
 function roomInfo(room) {
   return {
     t: 'room', code: room.code, host: room.host, phase: room.phase,
-    players: [...room.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, voice: p.voice ? 1 : 0, alive: p.alive ? 1 : 0, kills: p.kills, idx: p.idx }))
+    players: [...room.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, voice: p.voice ? 1 : 0, alive: p.alive ? 1 : 0, kills: p.kills, idx: p.idx, off: p.ws ? 0 : 1 }))
   };
 }
 const pushRoom = (room) => bcast(room, roomInfo(room));
-function pickHost(room) { if (!room.players.has(room.host)) { const first = room.players.values().next().value; room.host = first ? first.id : null; } }
+// dono da sala: se o atual saiu ou está sem conexão, passa para alguém conectado
+function pickHost(room) {
+  const h = room.players.get(room.host);
+  if (h && h.ws) return;
+  const on = [...room.players.values()].find((p) => p.ws);
+  if (on) room.host = on.id; else if (!h) { const first = room.players.values().next().value; room.host = first ? first.id : null; }
+}
+const GRACE = 120; // segundos que o lugar fica guardado quando a conexão cai (ex.: foi no WhatsApp mandar o convite)
 function checkEnd(room) {
   if (room.phase !== 'play') return;
   const alive = [...room.players.values()].filter((p) => p.alive);
@@ -66,6 +73,8 @@ function checkEnd(room) {
   }
 }
 function leave(room, me) {
+  if (me.timer) clearTimeout(me.timer);
+  if (!room.players.has(me.id)) return;
   room.players.delete(me.id);
   bcast(room, { t: 'bye', id: me.id });
   if (!room.players.size) { rooms.delete(room.code); return; }
@@ -79,6 +88,20 @@ wss.on('connection', (ws) => {
   ws.on('message', (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (!m || typeof m.t !== 'string') return;
+    if (m.t === 'hello' && m.resume) {
+      // volta para a mesma sala, no mesmo lugar
+      if (room) return;
+      const r = rooms.get(String(m.resume || '').toUpperCase().trim());
+      const p = r && r.players.get(String(m.id || ''));
+      if (!p || p.key !== m.key) return send(ws, { t: 'err', code: 'gone', msg: 'A sala não existe mais.' });
+      if (p.timer) { clearTimeout(p.timer); p.timer = null; }
+      if (p.ws && p.ws !== ws) { const old = p.ws; p.ws = null; try { old.terminate(); } catch {} }
+      room = r; me = p; me.ws = ws;
+      pickHost(room);
+      send(ws, { t: 'joined', me: me.id, key: me.key, code: room.code, phase: room.phase, el: room.phase === 'play' ? now() - room.t0 : 0, resumed: true, alive: me.alive ? 1 : 0 });
+      pushRoom(room);
+      return;
+    }
     if (m.t === 'hello') {
       if (room) return;
       const name = clean(m.name, 14) || 'Jogador';
@@ -89,11 +112,11 @@ wss.on('connection', (ws) => {
         if (room.players.size >= MAX) { room = null; return send(ws, { t: 'err', msg: 'A sala está cheia.' }); }
       }
       const used = new Set([...room.players.values()].map((p) => p.color));
-      me = { id: rid(6), name, ws, color: COLORS.find((c) => !used.has(c)) || COLORS[0], voice: false, alive: room.phase !== 'play', kills: 0, idx: room.players.size, last: null, lastHitT: 0, hitBy: null };
+      me = { id: rid(6), key: rid(16), name, ws, color: COLORS.find((c) => !used.has(c)) || COLORS[0], voice: false, alive: room.phase !== 'play', kills: 0, idx: room.players.size, last: null, lastHitT: 0, hitBy: null };
       if (room.phase === 'play') me.alive = false; // entra assistindo
       room.players.set(me.id, me);
       pickHost(room);
-      send(ws, { t: 'joined', me: me.id, code: room.code, phase: room.phase, el: room.phase === 'play' ? now() - room.t0 : 0 });
+      send(ws, { t: 'joined', me: me.id, key: me.key, code: room.code, phase: room.phase, el: room.phase === 'play' ? now() - room.t0 : 0 });
       pushRoom(room);
       return;
     }
@@ -139,10 +162,18 @@ wss.on('connection', (ws) => {
       case 'gs': if (me.id === room.host && Array.isArray(m.g)) bcast(room, { t: 'gs', g: m.g.slice(0, 12) }, me); break;
       case 'gk': if (room.phase === 'play' && typeof m.i === 'number') { bcast(room, { t: 'gk', i: m.i | 0, by: me.id, name: me.name }); } break;
       case 'voice': me.voice = !!m.on; pushRoom(room); break;
+      case 'leave': leave(room, me); room = null; me = null; break;
       case 'rtc': { const to = room.players.get(m.to); if (to && to.ws && to !== me && m.d && typeof m.d === 'object') send(to.ws, { t: 'rtc', from: me.id, d: m.d }); break; }
     }
   });
-  ws.on('close', () => { if (room && me) leave(room, me); });
+  ws.on('close', () => {
+    if (!room || !me || me.ws !== ws) return;
+    // não tira da sala na hora: guarda o lugar por um tempo para dar tempo de voltar
+    me.ws = null;
+    const r = room, p = me;
+    p.timer = setTimeout(() => { if (!p.ws) leave(r, p); }, GRACE * 1000);
+    pickHost(r); pushRoom(r);
+  });
 });
 setInterval(() => { for (const ws of wss.clients) { if (ws.isAlive === false) { ws.terminate(); continue; } ws.isAlive = false; try { ws.ping(); } catch {} } }, 30000);
 wss.on('connection', (ws) => { ws.isAlive = true; ws.on('pong', () => { ws.isAlive = true; }); });

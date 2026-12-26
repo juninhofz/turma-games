@@ -1303,25 +1303,62 @@ const REM = new Map();
 let MODE = 'treino', matchT0 = 0;
 const matchEl = () => (performance.now() - matchT0) / 1000;
 function netSend(o) { if (NET.ws && NET.ws.readyState === 1) NET.ws.send(JSON.stringify(o)); }
+// ---- conexão que volta sozinha: o celular corta a internet da página quando você vai em outro app
+// (ex.: mandar o convite no WhatsApp). O servidor guarda o lugar por 2 minutos e o jogo reconecta ao voltar.
+const RC = { on: false, t: 0, tries: 0, timer: null };
+const inRoom = () => !!NET.key && (MODE === 'online' || !$('lobby').classList.contains('hide') || !$('end').classList.contains('hide') || RC.on);
+function saveSess() { try { sessionStorage.setItem('cp_sess', JSON.stringify({ code: NET.code, id: NET.me, key: NET.key, t: Date.now() })); } catch {} }
+function clearSess() { try { sessionStorage.removeItem('cp_sess'); } catch {} NET.key = null; }
 function connect(hello) {
-  if (NET.ws) try { NET.ws.close(); } catch {}
+  if (NET.ws) { const w = NET.ws; NET.ws = null; try { w.close(); } catch {} }
   const sock = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + BASE + '/ws');
   NET.ws = sock;
   sock.onopen = () => sock.send(JSON.stringify(hello));
   sock.onmessage = (ev) => { if (NET.ws !== sock) return; let m; try { m = JSON.parse(ev.data); } catch { return; } onNet(m); };
-  sock.onclose = () => { if (NET.ws !== sock) return; NET.ws = null; if (MODE === 'online' || !$('lobby').classList.contains('hide')) { voiceLeave(); alert('A conexão com a sala caiu.'); leaveToMenu(); } };
+  sock.onclose = () => { if (NET.ws !== sock) return; NET.ws = null; if (inRoom()) startReconnect(); };
 }
+function showRc(on, txt) { const e = $('rc'); e.classList.toggle('hide', !on); if (txt) $('rcT').textContent = txt; }
+function startReconnect() {
+  if (!RC.on) { RC.on = true; RC.t = Date.now(); RC.tries = 0; }
+  showRc(true, 'Conexão caiu. Voltando para a sala...');
+  tryReconnect();
+}
+function tryReconnect() {
+  clearTimeout(RC.timer);
+  if (!RC.on || (NET.ws && NET.ws.readyState <= 1)) return;
+  if (Date.now() - RC.t > 115000) { RC.on = false; showRc(false); clearSess(); alert('Não deu para voltar para a sala.'); leaveToMenu(); return; }
+  if (document.visibilityState === 'hidden') { RC.timer = setTimeout(tryReconnect, 1500); return; }
+  RC.tries++;
+  connect({ t: 'hello', resume: NET.code, id: NET.me, key: NET.key });
+  RC.timer = setTimeout(tryReconnect, Math.min(1000 + RC.tries * 700, 5000));
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  // voltou para o jogo: se a conexão caiu enquanto estava fora, reconecta já
+  if (inRoom() && (!NET.ws || NET.ws.readyState > 1)) startReconnect();
+});
+addEventListener('online', () => { if (RC.on) tryReconnect(); });
 function onNet(m) {
   switch (m.t) {
-    case 'err': $('oErr').textContent = m.msg; break;
+    case 'err':
+      if (m.code === 'gone') { RC.on = false; showRc(false); clearSess(); if (NET.ws) { const w = NET.ws; NET.ws = null; try { w.close(); } catch {} } alert('A sala não existe mais (todos saíram).'); leaveToMenu(); break; }
+      $('oErr').textContent = m.msg; break;
     case 'joined':
-      NET.me = m.me; NET.code = m.code; history.replaceState(null, '', location.pathname + '?sala=' + m.code);
+      NET.me = m.me; NET.code = m.code; NET.key = m.key; saveSess(); history.replaceState(null, '', location.pathname + '?sala=' + m.code);
+      if (m.resumed) {
+        RC.on = false; clearTimeout(RC.timer); showRc(false); flashMsg('Voltou para a sala!', false, 1.5);
+        if (VC.on) netSend({ t: 'voice', on: true });
+        if (m.phase === 'play') { if (!(running && MODE === 'online')) beginOnline(!m.alive, m.el); }
+        else if (running && MODE === 'online') { stopRun(); showScreen('lobby'); }
+        else if ($('end').classList.contains('hide')) showScreen('lobby');
+        break;
+      }
       if (m.phase === 'play') { beginOnline(true, m.el); } else showScreen('lobby');
       break;
     case 'room': {
       NET.room = m; NET.host = m.host; NET.phase = m.phase;
       $('code').textContent = m.code;
-      $('plist').innerHTML = m.players.map(p => `<span data-pid="${p.id}"><i style="background:${p.color}"></i>${esc(p.name)}${p.id === m.host ? ' (dono)' : ''}${p.id === NET.me ? ' (você)' : ''}${p.voice ? MIC_ON : ''}</span>`).join('');
+      $('plist').innerHTML = m.players.map(p => `<span data-pid="${p.id}"><i style="background:${p.color}"></i>${esc(p.name)}${p.id === m.host ? ' (dono)' : ''}${p.id === NET.me ? ' (você)' : ''}${p.off ? ' <em>(voltando...)</em>' : ''}${p.voice ? MIC_ON : ''}</span>`).join('');
       const iHost = m.host === NET.me;
       $('lStart').classList.toggle('hide', !iHost); $('lWait').textContent = iHost ? (m.players.length < 2 ? 'Chame a turma pelo convite, ou comece sozinho para testar.' : '') : 'Esperando o dono da sala começar...';
       for (const p of m.players) if (p.id !== NET.me) { const r = REM.get(p.id) || addRemote(p); r.name = p.name; if (NET.phase !== 'play') r.alive = true; else if (!p.alive) setRemoteDead(r); }
@@ -1540,7 +1577,9 @@ function onlineEnd(m) {
 }
 function leaveToMenu() {
   stopRun(); MODE = 'treino';
-  if (NET.ws) { const w = NET.ws; NET.ws = null; try { w.close(); } catch {} }
+  RC.on = false; clearTimeout(RC.timer); showRc(false);
+  if (NET.ws) { const w = NET.ws; NET.ws = null; try { if (w.readyState === 1) w.send(JSON.stringify({ t: 'leave' })); w.close(); } catch {} }
+  clearSess();
   voiceLeave(); for (const id of [...REM.keys()]) removeRemote(id); NET.room = null;
   for (const g of GIANTS) { g.holder.visible = g.weakM.visible = g.eyes.visible = g.warnM.visible = false; g.alive = false; }
   history.replaceState(null, '', location.pathname);
@@ -1561,6 +1600,7 @@ $('oCreate').onclick = () => { $('oErr').textContent = ''; audioInit(); connect(
 $('oJoin').onclick = () => { $('oErr').textContent = ''; const c = $('cd').value.trim().toUpperCase(); if (c.length !== 4) { $('oErr').textContent = 'O código tem 4 letras.'; return; } audioInit(); connect({ t: 'hello', name: myName(), code: c }); };
 $('lStart').onclick = () => netSend({ t: 'start' });
 $('lLeave').onclick = leaveToMenu;
+$('rcX').onclick = () => { RC.on = false; leaveToMenu(); };
 $('lShare').onclick = () => { const url = location.origin + location.pathname + '?sala=' + NET.code; const t = `Bora jogar CÉU PARTIDO! Sala ${NET.code}: ${url}`; if (navigator.share) navigator.share({ text: t }).catch(() => {}); else navigator.clipboard.writeText(t).then(() => ($('lShare').textContent = 'COPIADO!')).catch(() => {}); };
 { const s = new URLSearchParams(location.search).get('sala'); if (s) { $('cd').value = s.toUpperCase().slice(0, 4); } }
 
@@ -1663,7 +1703,12 @@ loadHero().then(() => {
   for (let i = 0; i < 9; i++) { const g = makeGiant(i); g.holder.visible = g.weakM.visible = g.eyes.visible = g.warnM.visible = false; HOOK_ALL.push(...g.proxies); }
   $('load').textContent = '';
   player.model.position.copy(SPAWN);
-  if (new URLSearchParams(location.search).get('sala')) { showScreen('online'); $('nm').value = localStorage.getItem('cp_nm') || ''; }
+  if (new URLSearchParams(location.search).get('sala')) {
+    showScreen('online'); $('nm').value = localStorage.getItem('cp_nm') || '';
+    let ss = null; try { ss = JSON.parse(sessionStorage.getItem('cp_sess') || 'null'); } catch {}
+    const sc = new URLSearchParams(location.search).get('sala').toUpperCase();
+    if (ss && ss.code === sc && Date.now() - ss.t < 115000) { NET.code = ss.code; NET.me = ss.id; NET.key = ss.key; RC.on = true; RC.t = Date.now(); RC.tries = 0; showRc(true, 'Voltando para a sala...'); audioInit(); tryReconnect(); }
+  }
 }).catch((e) => { $('load').textContent = 'Erro ao carregar o boneco: ' + e.message; console.error(e); });
 
 // para testes automáticos
