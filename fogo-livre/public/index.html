@@ -81,6 +81,22 @@
   .card .who { padding: 0 22px 10px; color: var(--mu); font-size: 14px; font-weight: 600; line-height: 1.45; }
   .card .ft { display: flex; gap: 10px; padding: 14px 18px 18px; }
   .card .ft .btn { flex: 1; }
+  .card .ans { margin: 0 18px 8px; background: #170a10; border: 1px solid var(--ln); border-radius: 14px; padding: 12px 14px; }
+  .card .ans b { display: block; font-size: 12px; color: var(--gd); letter-spacing: .05em; margin-bottom: 4px; }
+  .card .ans p { margin: 0; font-size: 18px; font-weight: 700; line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
+  .card textarea { display: block; width: calc(100% - 36px); margin: 0 18px 4px; min-height: 84px; resize: vertical; background: #170a10; border: 1px solid var(--ln); color: var(--tx); border-radius: 12px; padding: 12px; font: 600 16px system-ui; }
+  .card .cnt { margin: 0 18px; font-size: 11px; color: var(--mu); text-align: right; }
+  .card .wait { margin: 0 18px 8px; color: var(--mu); font-weight: 700; font-size: 15px; }
+  .card .wait.typ::after { content: ' digitando...'; color: var(--gd); }
+  #histWrap { position: fixed; inset: 0; z-index: 11; background: rgba(10, 3, 6, .85); display: flex; align-items: center; justify-content: center; padding: 18px; }
+  #histWrap .box { max-height: 86vh; overflow: auto; }
+  .hi { background: #170a10; border: 1px solid var(--ln); border-radius: 12px; padding: 10px 12px; }
+  .hi .q { font-size: 13px; color: var(--mu); font-weight: 600; }
+  .hi .a { font-size: 16px; font-weight: 700; margin-top: 4px; white-space: pre-wrap; word-break: break-word; }
+  .hi .w { font-size: 11px; color: var(--gd); font-weight: 800; letter-spacing: .05em; }
+  #rc { position: fixed; inset: 0; z-index: 30; background: rgba(10, 3, 6, .86); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; font-weight: 800; font-size: 17px; text-align: center; padding: 20px; }
+  #rc .sp { width: 44px; height: 44px; border-radius: 50%; border: 5px solid #ffffff22; border-top-color: var(--ac); animation: rcs 1s linear infinite; }
+  @keyframes rcs { to { transform: rotate(360deg); } }
   #note { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); z-index: 8; background: var(--pn2); border: 1px solid var(--ln); border-radius: 12px; padding: 10px 16px; font-weight: 700; font-size: 14px; opacity: 0; transition: .3s; pointer-events: none; white-space: nowrap; }
   #note.on { opacity: 1; }
   /* fim */
@@ -147,6 +163,7 @@
   <div id="top">
     <div class="chip" id="gLevel"></div>
     <div class="grow"></div>
+    <button class="chip" id="histBtn" onclick="showHist()" style="cursor:pointer;color:var(--tx)">Respostas</button>
     <button class="micBtn" data-txt="1"></button>
   </div>
   <div id="boardWrap"><div id="board"></div></div>
@@ -159,6 +176,8 @@
 <div id="note"></div>
 <div id="cardWrap" class="hide"></div>
 <div id="endWrap" class="hide"></div>
+<div id="histWrap" class="hide" onclick="if (event.target === this) this.classList.add('hide')"></div>
+<div id="rc" class="hide"><div class="sp"></div><div id="rcT">Voltando para a sala...</div><button class="btn" onclick="giveUp()">Sair da sala</button></div>
 <div id="msgs"></div>
 
 <script>
@@ -209,15 +228,43 @@ let joinMode = 0;
 function tab(i) { joinMode = i; $('tCreate').classList.toggle('on', !i); $('tJoin').classList.toggle('on', !!i); $('codeF').classList.toggle('hide', !i); $('goBtn').textContent = i ? 'Entrar na sala' : 'Criar sala'; $('homeErr').textContent = ''; }
 
 // ---------- conexão ----------
-let ws = null, hello = null;
+// A conexão aguenta sair para o WhatsApp: o celular corta a página em segundo plano, então ao voltar
+// o jogo reconecta sozinho na mesma sala, no mesmo lugar (e até se a página recarregar).
+let ws = null, hello = null, lastRx = 0, hiddenAt = 0;
+const RC = { on: false, t: 0, n: 0, timer: null };
 function wsend(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+function saveSess() { try { if (hello) sessionStorage.setItem('fl_sess', JSON.stringify({ h: hello, t: Date.now() })); } catch (e) {} }
 function connect() {
+  if (ws) { const w = ws; ws = null; try { w.close(); } catch (e) {} }
   const sock = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + BASE + '/ws');
   ws = sock;
-  sock.onopen = () => wsend(hello);
-  sock.onmessage = (e) => { if (ws !== sock) return; let m; try { m = JSON.parse(e.data); } catch { return; } onMsg(m); };
-  sock.onclose = () => { if (ws !== sock) return; ws = null; if (S.room) { toast('Conexão caiu. Reconectando...', 'hot'); setTimeout(() => { if (!ws) { hello.create = false; hello.code = S.room.code; connect(); } }, 1500); } };
+  sock.onopen = () => { lastRx = Date.now(); wsend(hello); };
+  sock.onmessage = (e) => { if (ws !== sock) return; lastRx = Date.now(); let m; try { m = JSON.parse(e.data); } catch { return; } onMsg(m); };
+  sock.onclose = () => { if (ws !== sock) return; ws = null; if (S.room || RC.on) reconnect(); };
 }
+function rcShow(on, t) { $('rc').classList.toggle('hide', !on); if (t) $('rcT').textContent = t; }
+function reconnect() {
+  if (!hello) return;
+  if (!RC.on) { RC.on = true; RC.t = Date.now(); RC.n = 0; }
+  rcShow(true, 'A conexão caiu. Voltando para a sala...');
+  clearTimeout(RC.timer);
+  if (document.visibilityState === 'hidden') { RC.timer = setTimeout(reconnect, 1500); return; }
+  if (ws && ws.readyState <= 1) { RC.timer = setTimeout(() => { if (RC.on) reconnect(); }, 4000); return; }
+  RC.n++; hello.create = false; if (S.room) hello.code = S.room.code;
+  connect();
+  RC.timer = setTimeout(() => { if (RC.on) reconnect(); }, Math.min(1500 + RC.n * 800, 6000));
+}
+function giveUp() { RC.on = false; clearTimeout(RC.timer); rcShow(false); try { sessionStorage.removeItem('fl_sess'); } catch (e) {} const w = ws; ws = null; if (w) try { w.close(); } catch (e) {} S.room = null; for (const id of [...VC.peers.keys()]) closePeer(id); if (VC.stream) VC.stream.getTracks().forEach((t) => t.stop()); VC.on = false; VC.stream = null; ['cardWrap', 'endWrap', 'histWrap'].forEach((i) => $(i).classList.add('hide')); goHome(); }
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+  if (!S.room && !RC.on) return;
+  // voltou de outro app: se ficou fora mais que uns segundos, abre conexão nova na hora (a antiga pode estar morta sem avisar)
+  if (!ws || ws.readyState > 1 || Date.now() - hiddenAt > 4000) { if (ws) { const w = ws; ws = null; try { w.close(); } catch (e) {} } reconnect(); }
+});
+addEventListener('online', () => { if (S.room || RC.on) reconnect(); });
+addEventListener('pageshow', (e) => { if (e.persisted && (S.room || RC.on)) reconnect(); });
+// batimento: se ficar 35 s sem ouvir o servidor, reconecta
+setInterval(() => { if (!S.room || !ws) return; wsend({ t: 'ping' }); if (ws.readyState === 1 && Date.now() - lastRx > 35000) { const w = ws; ws = null; try { w.close(); } catch (e) {} reconnect(); } }, 12000);
 function go() {
   audio();
   const name = $('name').value.trim(), pass = $('pass').value.trim(), code = $('code').value.trim().toUpperCase();
@@ -229,9 +276,14 @@ function go() {
   if (ws) ws.close(); connect();
 }
 function onMsg(m) {
-  if (m.t === 'err') { $('homeErr').textContent = m.msg; if (!S.room) show('sHome'); return; }
-  if (m.t === 'joined') { localStorage.setItem('fl_pid_' + m.code, m.pid); hello.pid = m.pid; hello.code = m.code; hello.create = false; return; }
-  if (m.t === 'state') { S.me = m.you; const prev = S.room; S.room = m.room; render(prev); voiceSync(); return; }
+  if (m.t === 'err') {
+    if (RC.on) { RC.on = false; clearTimeout(RC.timer); rcShow(false); try { sessionStorage.removeItem('fl_sess'); } catch (e) {} S.room = null; goHome(); $('homeErr').textContent = 'Não deu para voltar: ' + m.msg; return; }
+    $('homeErr').textContent = m.msg; if (!S.room) show('sHome'); return;
+  }
+  if (m.t === 'joined') { localStorage.setItem('fl_pid_' + m.code, m.pid); hello.pid = m.pid; hello.code = m.code; hello.create = false; saveSess(); if (RC.on) { RC.on = false; clearTimeout(RC.timer); rcShow(false); toast('Voltou para a sala!', 'good'); } return; }
+  if (m.t === 'state') { S.me = m.you; const prev = S.room; S.room = m.room; render(prev); voiceSync(); $('histBtn').textContent = 'Respostas' + (S.room.hist && S.room.hist.length ? ' (' + S.room.hist.length + ')' : ''); return; }
+  if (m.t === 'typing') { const w = document.querySelector('.card .wait'); if (w) { w.classList.add('typ'); clearTimeout(onMsg.tt); onMsg.tt = setTimeout(() => w.classList.remove('typ'), 2500); } return; }
+  if (m.t === 'pong') return;
   if (m.t === 'rtc') onRtc(m.from, m.d);
 }
 const P = (id) => S.room.players.find((p) => p.id === id);
@@ -329,7 +381,12 @@ function updTurn(rolling) {
   $('rollBtn').textContent = mine && !R.card ? 'Rolar dado' : 'Aguarde';
 }
 function doRoll() { audio(); $('rollBtn').disabled = true; wsend({ t: 'roll' }); }
+const WRITE = ['P', 'C', 'W'];
+function sendAns() { const t = $('ansIn') && $('ansIn').value.trim(); if (!t) { toast('Escreva a resposta primeiro.', 'hot'); return; } audio(); wsend({ t: 'ans', text: t }); }
+let typT = 0;
+function typing() { const n = Date.now(); if (n - typT > 1500) { typT = n; wsend({ t: 'typing' }); } const i = $('ansIn'); if (i) $('ansCnt').textContent = i.value.length + '/500'; }
 function showCard(c) {
+  if (WRITE.includes(c.type)) return showWriteCard(c);
   const [lab, col] = TY[c.type], mine = c.who === S.me, who = P(c.who), pn = partner();
   const wrap = $('cardWrap'), key = c.text + c.who;
   if (!wrap.classList.contains('hide') && wrap.dataset.k === key) return;
@@ -340,6 +397,46 @@ function showCard(c) {
     <div class="who">${mine ? 'É com você. ' + extra + ' Quando cumprir, ' + esc(pn ? pn.name : 'a outra pessoa') + ' confirma.' : esc(who ? who.name : 'A outra pessoa') + ' tem que cumprir. ' + extra + ' Quando cumprir, toque em Cumpriu.'}</div>
     <div class="ft">${mine ? `<button class="btn" onclick="wsend({ t: 'skip' })">Fugir (volta 3 casas)</button>` : `<button class="btn" onclick="wsend({ t: 'skip' })">Fugiu</button><button class="btn pri" onclick="wsend({ t: 'done' })">Cumpriu</button>`}</div></div>`;
   wrap.classList.remove('hide');
+}
+// pergunta e frase: quem tirou responde escrevendo; vontade do par: a outra pessoa escreve o pedido
+function showWriteCard(c) {
+  const [lab, col] = TY[c.type], mine = c.who === S.me, who = P(c.who), pn = partner();
+  const wrap = $('cardWrap'), key = c.text + c.who + '|' + (c.ans || '');
+  if (!wrap.classList.contains('hide') && wrap.dataset.k === key) return;
+  const fresh = wrap.dataset.k == null || !wrap.dataset.k.startsWith(c.text + c.who + '|');
+  wrap.dataset.k = key; if (fresh) SFX.card(); else SFX.ok();
+  const writer = c.type === 'W' ? (pn && !mine ? S.me : (pn ? pn.id : null)) : c.who;
+  const iWrite = c.type === 'W' ? !mine : mine;
+  const wName = esc(P(c.type === 'W' ? (mine ? (pn && pn.id) : S.me) : c.who) ? P(c.type === 'W' ? (mine ? pn.id : S.me) : c.who).name : 'a outra pessoa');
+  const holder = esc(who ? who.name : 'a outra pessoa'), partnerName = esc(pn ? pn.name : 'a outra pessoa');
+  let body = '';
+  if (!c.ans) {
+    if (iWrite) {
+      const ph = c.type === 'W' ? `Escreva o que ${holder} vai ter que fazer para você...` : c.type === 'C' ? 'Complete a frase aqui...' : 'Escreva sua resposta aqui...';
+      body = `<textarea id="ansIn" maxlength="500" placeholder="${ph}" oninput="typing()"></textarea><div class="cnt" id="ansCnt">0/500</div>`;
+    } else body = `<div class="wait">${c.type === 'W' ? `Esperando ${partnerName} escrever a vontade` : `Esperando ${holder} responder`}</div>`;
+  } else {
+    const t = c.type === 'W' ? (mine ? `${partnerName.toUpperCase()} QUER QUE VOCÊ:` : 'VOCÊ PEDIU:') : (mine ? 'SUA RESPOSTA' : `RESPOSTA DE ${holder.toUpperCase()}`);
+    body = `<div class="ans"><b>${t}</b><p>${esc(c.ans)}</p></div>`;
+  }
+  let info, ft;
+  if (c.type === 'W') {
+    info = mine ? (c.ans ? `Cumpra o pedido. Se for foto, mande pelo WhatsApp de vocês. Quando cumprir, ${partnerName} confirma.` : `${partnerName} vai escrever o que você tem que fazer.`) : (c.ans ? `Quando ${holder} cumprir, toque em Cumpriu.` : `Você decide o que ${holder} vai fazer. Escreva abaixo.`);
+    ft = mine ? `<button class="btn" onclick="wsend({ t: 'skip' })">Fugir (volta 3 casas)</button>` : (c.ans ? `<button class="btn" onclick="wsend({ t: 'skip' })">Fugiu</button><button class="btn pri" onclick="wsend({ t: 'done' })">Cumpriu</button>` : `<button class="btn pri" onclick="sendAns()">Enviar pedido</button>`);
+  } else {
+    info = mine ? (c.ans ? `${partnerName} vai ler e confirmar.` : 'Responda aqui mesmo, no jogo.') : (c.ans ? 'Leu? Se valeu, toque em Cumpriu.' : `${holder} vai responder aqui no jogo.`);
+    ft = mine ? (c.ans ? `<button class="btn" disabled>Esperando ${partnerName} confirmar</button>` : `<button class="btn" onclick="wsend({ t: 'skip' })">Fugir</button><button class="btn pri" onclick="sendAns()">Enviar</button>`) : `<button class="btn" onclick="wsend({ t: 'skip' })">Fugiu</button><button class="btn pri" ${c.ans ? '' : 'disabled'} onclick="wsend({ t: 'done' })">Cumpriu</button>`;
+  }
+  wrap.innerHTML = `<div class="card"><div class="hd" style="background:${col}">${svg(c.type, '#fff')}${lab}<span class="lvl">${LV[c.level]}</span></div>
+    <div class="tx">${esc(c.text)}</div><div class="who">${info}</div>${body}<div class="ft">${ft}</div></div>`;
+  wrap.classList.remove('hide');
+  const ta = $('ansIn'); if (ta && fresh) setTimeout(() => ta.focus(), 300);
+}
+function showHist() {
+  const R = S.room, H = (R && R.hist) || [];
+  const items = H.slice().reverse().map((h) => { const wh = P(h.who), by = P(h.by); return `<div class="hi"><div class="w">${TY[h.type][0]} · ${esc(wh ? wh.name : '')}</div><div class="q">${esc(h.q)}</div>${h.a ? `<div class="a">${h.type === 'W' ? esc(by ? by.name : '') + ' pediu: ' : ''}${esc(h.a)}</div>` : '<div class="q" style="font-style:italic">cumpriu</div>'}</div>`; }).join('');
+  $('histWrap').innerHTML = `<div class="box"><div style="font:900 22px system-ui">Respostas da partida</div><div class="small">Só ficam aqui enquanto a sala existir. Nada é guardado.</div>${items || '<div class="small">Ainda não teve nenhuma carta cumprida.</div>'}<button class="btn" onclick="$('histWrap').classList.add('hide')">Fechar</button></div>`;
+  $('histWrap').classList.remove('hide');
 }
 function showEnd() {
   const R = S.room, w = P(R.winner), me = R.winner === S.me;
@@ -427,7 +524,11 @@ setInterval(() => {
 }, 120);
 updMic();
 
-if (localStorage.getItem('fl_adult') === '1') goHome();
+if (localStorage.getItem('fl_adult') === '1') {
+  goHome();
+  let ss = null; try { ss = JSON.parse(sessionStorage.getItem('fl_sess') || 'null'); } catch (e) {}
+  if (ss && ss.h && ss.h.pid && Date.now() - ss.t < 3600000) { hello = ss.h; hello.create = false; RC.on = true; RC.t = Date.now(); RC.n = 0; rcShow(true, 'Voltando para a sala...'); connect(); }
+}
 </script>
 </body>
 </html>

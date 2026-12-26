@@ -22,6 +22,7 @@ const BOARD = ['S',
   'R', 'F', 'D', 'T', 'C', 'P', 'X', 'F',
   'E'];
 const LAST = BOARD.length - 1;
+const WRITE = ['P', 'C', 'W']; // cartas respondidas escrevendo no jogo
 
 const server = http.createServer((req, res) => {
   let u;
@@ -50,7 +51,8 @@ function view(room) {
   return {
     code: room.code, host: room.host, phase: room.phase, level: room.level, turn: room.turn, seq: room.seq,
     players: room.order.map((id) => { const p = room.players.get(id); return { id, name: p.name, color: p.color, pos: p.pos, voice: p.voice ? 1 : 0, online: p.ws && p.ws.readyState === 1 ? 1 : 0 }; }),
-    card: room.card, last: room.last, winner: room.winner, prizes: room.winner ? PRIZES[room.level] : null, board: BOARD
+    card: room.card, last: room.last, winner: room.winner, prizes: room.winner ? PRIZES[room.level] : null, board: BOARD,
+    hist: room.hist.slice(-40)
   };
 }
 function push(room) { const v = view(room); for (const p of room.players.values()) send(p.ws, { t: 'state', you: p.id, room: v }); }
@@ -99,7 +101,7 @@ wss.on('connection', (ws) => {
       if (m.create) {
         if (pass.length < 3) return send(ws, { t: 'err', msg: 'Crie uma senha com pelo menos 3 letras ou números.' });
         const code = rcode();
-        room = { code, pass, players: new Map(), order: [], host: null, phase: 'lobby', level: 1, turn: null, card: null, last: null, winner: null, seq: 0, used: {}, empty: 0 };
+        room = { code, pass, players: new Map(), order: [], host: null, phase: 'lobby', level: 1, turn: null, card: null, last: null, winner: null, seq: 0, used: {}, empty: 0, hist: [] };
         rooms.set(code, room);
       } else {
         const r = rooms.get(clean(m.code, 4).toUpperCase());
@@ -132,8 +134,19 @@ wss.on('connection', (ws) => {
       case 'roll':
         if (room.phase !== 'play' || room.turn !== me.id || room.card) return;
         roll(room, me); return push(room);
+      case 'ans': { // resposta escrita no próprio jogo (pergunta e frase: quem tirou a carta; vontade do par: a outra pessoa escreve o pedido)
+        const c = room.card; if (room.phase !== 'play' || !c) return;
+        const writer = c.type === 'W' ? other(room, c.who) : c.who;
+        if (!WRITE.includes(c.type) || me.id !== writer) return;
+        const txt = clean(m.text, 500); if (!txt) return;
+        c.ans = txt; c.ansBy = me.id; return push(room);
+      }
+      case 'typing': { const o = room.players.get(other(room, me.id)); if (o) send(o.ws, { t: 'typing' }); return; }
+      case 'ping': return send(ws, { t: 'pong' });
       case 'done': // o par confirma que cumpriu
         if (room.phase !== 'play' || !room.card || room.card.who === me.id) return;
+        if (WRITE.includes(room.card.type) && !room.card.ans) return;
+        { const c = room.card; room.hist.push({ type: c.type, level: c.level, q: c.text, a: c.ans || null, who: c.who, by: c.ansBy || null }); if (room.hist.length > 80) room.hist.shift(); }
         room.seq++; room.last = { who: room.card.who, steps: [], note: 'Cumpriu', ok: 1 };
         nextTurn(room); return push(room);
       case 'skip': { // fugiu: volta 3 casas
@@ -160,6 +173,9 @@ wss.on('connection', (ws) => {
   });
   ws.on('close', () => { if (room && me && me.ws === ws) { me.voice = false; push(room); } });
 });
+// mantém a conexão viva (o provedor derruba conexão parada)
+setInterval(() => { for (const c of wss.clients) { if (c.isAlive === false) { try { c.terminate(); } catch {} continue; } c.isAlive = false; try { c.ping(); } catch {} } }, 25000);
+wss.on('connection', (c) => { c.isAlive = true; c.on('pong', () => { c.isAlive = true; }); c.on('message', () => { c.isAlive = true; }); });
 // salas vazias somem depois de 15 minutos
 setInterval(() => {
   for (const [c, r] of rooms) {
