@@ -1,0 +1,8 @@
+{
+  "name": "ilha-zero",
+  "version": "1.0.0",
+  "description": "ILHA ZERO - battle royale 3D (mapa em construção)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "ws": "^8.18.0", "three": "0.158.0" }
+}

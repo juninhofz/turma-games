@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>ILHA ZERO</title>
+<link rel="icon" href="icon-192.png">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0d1720">
+<script>if (location.pathname === '/ilha') location.replace('/ilha/' + location.search);</script>
+<style>
+  :root { --ac: #ffb02e; --bg: rgba(12, 18, 26, .72); --ln: rgba(255, 255, 255, .14); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1720; color: #fff; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; user-select: none; -webkit-user-select: none; touch-action: none; }
+  #game, #game canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  .hide { display: none !important; }
+  /* carregando e início */
+  #load, #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 20; }
+  #load { background: radial-gradient(circle at 50% 40%, #1c3448, #0b121a); }
+  #start { background: linear-gradient(180deg, rgba(8, 14, 20, .25), rgba(8, 14, 20, .82)); }
+  .logo { font-weight: 900; font-size: clamp(44px, 9vw, 96px); letter-spacing: -.02em; line-height: .9; text-align: center; }
+  .logo span { color: var(--ac); }
+  .sub { margin: 14px 0 30px; color: #c9d6e2; font-size: 15px; text-align: center; max-width: 520px; line-height: 1.45; padding: 0 18px; }
+  .spin { width: 42px; height: 42px; border: 4px solid rgba(255, 255, 255, .15); border-top-color: var(--ac); border-radius: 50%; animation: sp 0.9s linear infinite; margin-bottom: 16px; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+  .btns { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; padding: 0 16px; }
+  .btn { border: 0; border-radius: 12px; padding: 15px 24px; font: 700 16px system-ui; cursor: pointer; background: rgba(255, 255, 255, .12); color: #fff; border: 1px solid var(--ln); }
+  .btn.pri { background: var(--ac); color: #1a1205; border-color: transparent; }
+  .btn:hover { filter: brightness(1.1); }
+  .opts { margin-top: 22px; display: flex; gap: 10px; align-items: center; color: #b8c6d3; font-size: 14px; }
+  select { background: rgba(255, 255, 255, .1); color: #fff; border: 1px solid var(--ln); border-radius: 8px; padding: 7px 10px; font: 600 14px system-ui; }
+  select option { color: #000; }
+  .stage { position: absolute; bottom: 18px; color: #8ea2b4; font-size: 12px; letter-spacing: .08em; }
+  /* HUD */
+  #hud > * { position: fixed; z-index: 5; }
+  #mini { top: 14px; right: 14px; width: 190px; height: 190px; border-radius: 50%; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+  #pos { top: 210px; right: 14px; font: 600 11px ui-monospace, Consolas, monospace; color: #dfe8f0; background: var(--bg); padding: 4px 8px; border-radius: 6px; }
+  #comp { top: 12px; left: 50%; transform: translateX(-50%); width: min(420px, 50vw); height: 34px; overflow: hidden; background: var(--bg); border-radius: 8px; border: 1px solid var(--ln); -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent); mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent); }
+  #compStrip { position: absolute; left: 50%; top: 0; height: 100%; }
+  #compStrip b, #compStrip i { position: absolute; top: 0; transform: translateX(-50%); font-style: normal; }
+  #compStrip b { font: 800 14px system-ui; top: 8px; }
+  #compStrip i { width: 1px; height: 8px; background: rgba(255, 255, 255, .5); top: 0; }
+  #compStrip b.n { color: var(--ac); }
+  #compDeg { top: 50px; left: 50%; transform: translateX(-50%); font: 700 12px system-ui; color: #dfe8f0; }
+  #compMark { top: 8px; left: 50%; width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 7px solid var(--ac); transform: translateX(-50%); }
+  #banner { top: 22%; left: 50%; transform: translate(-50%, 10px); font-weight: 900; font-size: clamp(26px, 5vw, 52px); letter-spacing: .06em; text-shadow: 0 4px 24px rgba(0, 0, 0, .55); opacity: 0; transition: .5s; pointer-events: none; white-space: nowrap; }
+  #banner.on { opacity: 1; transform: translate(-50%, 0); }
+  #status { bottom: 120px; left: 50%; transform: translateX(-50%); background: var(--bg); border: 1px solid var(--ln); padding: 8px 14px; border-radius: 10px; font: 700 14px system-ui; letter-spacing: .03em; opacity: 0; transition: .3s; white-space: nowrap; }
+  #status.on { opacity: 1; }
+  #tip { bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--bg); border: 1px solid var(--ln); padding: 10px 16px; border-radius: 10px; font-size: 14px; max-width: min(640px, 90vw); text-align: center; opacity: 0; transition: .4s; pointer-events: none; line-height: 1.4; }
+  #tip.on { opacity: 1; }
+  #tip b { color: var(--ac); }
+  #fps { top: 14px; left: 14px; font: 600 11px ui-monospace, Consolas, monospace; color: #9fb2c3; }
+  #side { top: 40px; left: 14px; display: flex; flex-direction: column; gap: 8px; }
+  #side button { background: var(--bg); color: #fff; border: 1px solid var(--ln); border-radius: 9px; padding: 8px 12px; font: 600 13px system-ui; cursor: pointer; text-align: left; display: flex; gap: 8px; align-items: center; }
+  #side button svg { width: 16px; height: 16px; flex: none; }
+  #side kbd { margin-left: auto; font: 700 10px ui-monospace, monospace; background: rgba(255, 255, 255, .12); padding: 2px 5px; border-radius: 4px; }
+  #help { top: 40px; left: 190px; background: var(--bg); border: 1px solid var(--ln); border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.7; color: #dfe8f0; }
+  #help b { color: var(--ac); display: inline-block; min-width: 74px; }
+  #cross { top: 50%; left: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: rgba(255, 255, 255, .7); box-shadow: 0 0 0 1px rgba(0, 0, 0, .4); }
+  /* mapa grande */
+  #mapWrap { position: fixed; inset: 0; z-index: 12; background: rgba(5, 9, 14, .78); display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; }
+  #bigmap { border-radius: 10px; box-shadow: 0 10px 50px rgba(0, 0, 0, .6); cursor: crosshair; }
+  #mapWrap .mh { font-size: 13px; color: #b8c6d3; }
+  #mapWrap .x { position: absolute; top: 14px; right: 14px; }
+  /* toque */
+  .tb, #joy { display: none; }
+  body.touch .tb { display: flex; position: fixed; z-index: 6; align-items: center; justify-content: center; border-radius: 50%; background: rgba(12, 18, 26, .55); border: 2px solid rgba(255, 255, 255, .3); font: 800 12px system-ui; color: #fff; }
+  body.touch #side kbd, body.touch #help { display: none; }
+  #bJump { width: 84px; height: 84px; right: 26px; bottom: 34px; }
+  #bCrouch { width: 60px; height: 60px; right: 124px; bottom: 26px; }
+  #bRun { width: 60px; height: 60px; right: 40px; bottom: 134px; }
+  #bRun.act { background: var(--ac); color: #1a1205; }
+  #joy { position: fixed; z-index: 6; width: 130px; height: 130px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .3); background: rgba(12, 18, 26, .3); pointer-events: none; }
+  #joy.on { display: block; }
+  #knob { position: absolute; left: 40px; top: 40px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255, 255, 255, .55); }
+  body.touch #mini { width: 130px; height: 130px; }
+  body.touch #pos { top: 150px; font-size: 10px; }
+  body.touch #status { bottom: 140px; }
+  body.touch #tip { bottom: auto; top: 64px; font-size: 13px; }
+  body.touch #side { top: 34px; }
+  body.touch #side button { padding: 7px 10px; font-size: 12px; }
+  body.touch #cross { display: none; }
+  @media (max-width: 640px) { #comp { width: 46vw; } }
+</style>
+</head>
+<body>
+<div id="game"></div>
+
+<div id="load"><div class="spin"></div><div id="loadTxt">Carregando...</div></div>
+
+<div id="start" class="hide">
+  <div class="logo">ILHA<br><span>ZERO</span></div>
+  <div class="sub">Etapa 1: o mapa. Uma ilha de 2 km por 2 km com cidade, porto, base militar, aeródromo, fazenda, montanha nevada, lago e rio. Explore à vontade e me diga o que mudar.</div>
+  <div class="btns">
+    <button class="btn pri" onclick="IZ.start(true)">Saltar do avião</button>
+    <button class="btn" onclick="IZ.start(false)">Começar na cidade</button>
+  </div>
+  <div class="opts">Qualidade
+    <select id="qual" onchange="IZ.quality(this.value)">
+      <option value="baixa">Baixa (celular)</option>
+      <option value="media">Média</option>
+      <option value="alta">Alta</option>
+    </select>
+  </div>
+  <div class="stage">BATTLE ROYALE · EM CONSTRUÇÃO</div>
+</div>
+
+<div id="hud" class="hide">
+  <canvas id="mini" width="380" height="380"></canvas>
+  <div id="pos"></div>
+  <div id="comp"><div id="compStrip"></div></div>
+  <div id="compMark"></div>
+  <div id="compDeg"></div>
+  <div id="banner"></div>
+  <div id="status"></div>
+  <div id="tip"></div>
+  <div id="fps"></div>
+  <div id="cross"></div>
+  <div id="side">
+    <button onclick="IZ.map()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>Mapa<kbd>M</kbd></button>
+    <button onclick="IZ.fly()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 16l20-8-9 12-2-5-9 1z"/></svg>Voo livre<kbd>F</kbd></button>
+    <button onclick="IZ.drop()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11a9 9 0 0 1 18 0z"/><path d="M3 11l9 9 9-9M12 11v9"/></svg>Saltar de novo<kbd>R</kbd></button>
+  </div>
+  <div id="help" class="hide">
+    <div><b>W A S D</b> andar</div><div><b>SHIFT</b> correr</div><div><b>ESPAÇO</b> pular / paraquedas</div><div><b>C</b> agachar</div><div><b>Mouse</b> olhar (clique na tela)</div><div><b>Rodinha</b> distância da câmera</div><div><b>M</b> mapa (clique para ir)</div><div><b>F</b> voo livre</div><div><b>H</b> esconder ajuda</div>
+  </div>
+  <div class="tb" id="bJump">PULAR</div>
+  <div class="tb" id="bCrouch">AGACHAR</div>
+  <div class="tb" id="bRun">CORRER</div>
+  <div id="joy"><div id="knob"></div></div>
+</div>
+
+<div id="mapWrap" class="hide">
+  <canvas id="bigmap" onclick="IZ.bigClick(event)"></canvas>
+  <div class="mh">Clique em qualquer lugar do mapa para ir até lá de paraquedas.</div>
+  <button class="btn x" onclick="IZ.map()">Fechar</button>
+</div>
+
+<script>
+  (function () {
+    const s = document.getElementById('compStrip'), L = { 0: 'N', 45: 'NE', 90: 'L', 135: 'SE', 180: 'S', 225: 'SO', 270: 'O', 315: 'NO' };
+    let h = '';
+    for (let d = -360; d <= 720; d += 15) { const n = ((d % 360) + 360) % 360; h += L[n] ? `<b class="${n === 0 ? 'n' : ''}" style="left:${d * 3}px">${L[n]}</b>` : `<i style="left:${d * 3}px"></i>`; }
+    s.innerHTML = h;
+    if (!matchMedia('(pointer: coarse)').matches) document.getElementById('help').classList.remove('hide');
+  })();
+</script>
+<script src="three.min.js"></script>
+<script src="world.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
