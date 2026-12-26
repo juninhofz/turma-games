@@ -1,7 +1,7 @@
 'use strict';
 /**
  * FOGO LIVRE — tabuleiro picante para casal (+18), online.
- * Sala com código e senha, no máximo 2 pessoas. Nada fica guardado: as salas somem quando ficam vazias.
+ * Sala com código, no máximo 2 pessoas. Nada fica guardado: as salas somem quando ficam vazias.
  * Fotos são mandadas pelo WhatsApp do casal; o servidor só passa texto e a ligação de voz.
  */
 const http = require('http');
@@ -97,16 +97,14 @@ wss.on('connection', (ws) => {
     if (!m || typeof m.t !== 'string') return;
     if (m.t === 'hello') {
       if (!m.adult) return send(ws, { t: 'err', msg: 'Confirme que vocês têm mais de 18 anos.' });
-      const name = clean(m.name, 16) || 'Sem nome', pass = clean(m.pass, 24);
+      const name = clean(m.name, 16) || 'Sem nome';
       if (m.create) {
-        if (pass.length < 3) return send(ws, { t: 'err', msg: 'Crie uma senha com pelo menos 3 letras ou números.' });
         const code = rcode();
-        room = { code, pass, players: new Map(), order: [], host: null, phase: 'lobby', level: 1, turn: null, card: null, last: null, winner: null, seq: 0, used: {}, empty: 0, hist: [] };
+        room = { code, players: new Map(), order: [], host: null, phase: 'lobby', level: 1, turn: null, card: null, last: null, winner: null, seq: 0, used: {}, empty: 0, hist: [] };
         rooms.set(code, room);
       } else {
         const r = rooms.get(clean(m.code, 4).toUpperCase());
         if (!r) return send(ws, { t: 'err', msg: 'Sala não encontrada. Confira o código.' });
-        if (r.pass !== pass) return send(ws, { t: 'err', msg: 'Senha errada.' });
         room = r;
       }
       // volta de quem caiu

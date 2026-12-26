@@ -136,7 +136,6 @@
     <label class="f">Seu nome<input type="text" id="name" maxlength="16" placeholder="Como quer ser chamado(a)"></label>
     <div class="tabs"><button id="tCreate" class="on" onclick="tab(0)">Criar sala</button><button id="tJoin" onclick="tab(1)">Entrar na sala</button></div>
     <label class="f hide" id="codeF">Código da sala<input type="text" id="code" maxlength="4" placeholder="ABCD" style="text-transform:uppercase;letter-spacing:.2em"></label>
-    <label class="f">Senha da sala<input type="password" id="pass" maxlength="24" placeholder="Só vocês dois sabem"></label>
     <div class="err" id="homeErr"></div>
     <button class="btn pri" id="goBtn" onclick="go()">Criar sala</button>
   </div>
@@ -148,7 +147,7 @@
     <div class="small">Código da sala</div>
     <div class="code" id="lCode">----</div>
     <button class="btn" onclick="share()">Mandar convite</button>
-    <div class="small">Mande também a senha. Sem ela ninguém entra.</div>
+    <div class="small">A outra pessoa entra só com esse código.</div>
     <div class="plist" id="lPlayers"></div>
     <div class="small" style="text-align:left;font-weight:700;color:var(--tx)">Nível do jogo</div>
     <div class="lv" id="lvBox"></div>
@@ -267,12 +266,11 @@ addEventListener('pageshow', (e) => { if (e.persisted && (S.room || RC.on)) reco
 setInterval(() => { if (!S.room || !ws) return; wsend({ t: 'ping' }); if (ws.readyState === 1 && Date.now() - lastRx > 35000) { const w = ws; ws = null; try { w.close(); } catch (e) {} reconnect(); } }, 12000);
 function go() {
   audio();
-  const name = $('name').value.trim(), pass = $('pass').value.trim(), code = $('code').value.trim().toUpperCase();
+  const name = $('name').value.trim(), code = $('code').value.trim().toUpperCase();
   if (!name) return ($('homeErr').textContent = 'Escreva seu nome.');
-  if (pass.length < 3) return ($('homeErr').textContent = 'A senha precisa ter pelo menos 3 letras ou números.');
   if (joinMode && code.length !== 4) return ($('homeErr').textContent = 'O código tem 4 letras.');
   localStorage.setItem('fl_name', name);
-  hello = { t: 'hello', adult: 1, name, pass, create: !joinMode, code, pid: joinMode ? localStorage.getItem('fl_pid_' + code) : null };
+  hello = { t: 'hello', adult: 1, name, create: !joinMode, code, pid: joinMode ? localStorage.getItem('fl_pid_' + code) : null };
   if (ws) ws.close(); connect();
 }
 function onMsg(m) {
