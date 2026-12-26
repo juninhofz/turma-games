@@ -22,6 +22,11 @@
   #cross .bR { right: 6px; border-left: none; border-radius: 0 12px 12px 0; }
   #cross.ok .br { border-color: #5ff2ff; }
   #cross.weak .br { border-color: #ff9a3d; }
+  #lock { position: absolute; left: -30px; top: -30px; width: 60px; height: 60px; border: 3px solid #ff9a3d; border-radius: 50%; box-shadow: 0 0 0 2px #0006, inset 0 0 0 2px #0004; display: none; pointer-events: none; }
+  #lock::after { content: ''; position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px; border-radius: 50%; background: #ff9a3d; }
+  #lock.on { display: block; animation: lk .6s ease-in-out infinite alternate; }
+  #lock.pull { border-color: #ffd75e; border-width: 4px; }
+  @keyframes lk { from { width: 60px; height: 60px; left: -30px; top: -30px; } to { width: 48px; height: 48px; left: -24px; top: -24px; } }
   #cross .br.on { border-color: #ffb53d; transform: scale(1.15); }
   #bars { position: absolute; left: 50%; bottom: 22px; width: 300px; margin-left: -150px; }
   .lbl { font-size: 12px; font-weight: 800; letter-spacing: 2px; text-shadow: 0 1px 3px #0009; margin-bottom: 3px; display: flex; justify-content: space-between; }
@@ -99,8 +104,7 @@
   .tb.on { background: #ffb53dcc; border-color: #fff; }
   #bGas { right: 24px; bottom: 26px; width: 92px; height: 92px; font-size: 16px; }
   #bJump { right: 128px; bottom: 18px; width: 70px; height: 70px; }
-  #bHL { right: 132px; bottom: 108px; width: 74px; height: 74px; }
-  #bHR { right: 30px; bottom: 132px; width: 74px; height: 74px; }
+  #bHook { right: 24px; bottom: 132px; width: 104px; height: 104px; font-size: 17px; background: #13658f99; }
   #bSpin { right: 212px; bottom: 30px; width: 66px; height: 66px; background: #7a1d1d99; }
   #bSlide { right: 222px; bottom: 112px; width: 58px; height: 58px; font-size: 10px; }
   #bReset { right: 18px; top: 60px; width: 50px; height: 50px; font-size: 10px; }
@@ -130,6 +134,7 @@
   </div>
   <button class="micBtn hide" id="micHud"></button>
   <div id="feed"></div>
+  <div id="lock"></div>
   <div id="cross"><div class="br bl" id="cL"></div><div class="dot"></div><div class="br bR" id="cR"></div></div>
   <div id="combo"></div>
   <div id="msg"></div>
@@ -142,7 +147,8 @@
   <div id="speed"><b id="spd">0</b><span>KM/H</span></div>
   <div id="tips">
     <div class="t">COMANDOS</div>
-    <div><b>Esq</b><b>Dir</b> ganchos esquerdo e direito (segure)</div>
+    <div><b>Esq</b> gancho (segure; trava sozinho nos inimigos)</div>
+    <div><b>Dir</b> jato de gás</div>
     <div><b>Espaço</b> pular / jato de gás no ar / pular da parede</div>
     <div><b>WASD</b> andar (correndo reto pega embalo)</div>
     <div><b>Shift</b> correr / puxar mais rápido</div>
@@ -153,8 +159,7 @@
 <div id="hurt"></div>
 <div id="touch" class="hide">
   <div id="joy"><div id="joyK"></div></div>
-  <div class="tb" id="bHL"><small>GANCHO</small>ESQ</div>
-  <div class="tb" id="bHR"><small>GANCHO</small>DIR</div>
+  <div class="tb" id="bHook">GANCHO</div>
   <div class="tb" id="bGas">GÁS</div>
   <div class="tb" id="bJump">PULO</div>
   <div class="tb" id="bSpin">CORTE</div>
@@ -165,7 +170,7 @@
 
 <div class="screen" id="menu">
   <h1>CÉU PARTIDO<small>ILHAS SOLTAS NO CÉU</small></h1>
-  <div class="sub">Dispare os dois ganchos, balance entre árvores gigantes, corra nas paredes e derrube os gigantes acertando o cristal da nuca. Cuidado: as ilhas desmoronam.</div>
+  <div class="sub">Dispare o gancho, balance entre árvores gigantes, corra nas paredes e derrube os gigantes acertando o cristal da nuca. Cuidado: as ilhas desmoronam.</div>
   <div class="modes">
     <button class="btn blue" id="mTreino">TREINO<small>balões, gigantes e tutorial</small></button>
     <button class="btn" id="mSobre">SOBREVIVÊNCIA<small>as ilhas caem, aguente</small></button>

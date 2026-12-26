@@ -401,7 +401,7 @@ const player = {
   sliding: false, wallrun: false, wallT: 0, wallCool: 0, spinT: 0, spinCool: 0, spinHit: new Set(), alive: true, gasFx: false, lastHitBy: null,
 };
 let HERO = null, CLIPS = [];
-const hooks = [mkHook(-1), mkHook(1)];
+const hooks = [mkHook(0)];
 function mkHook(side) {
   const rope = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 1).translate(0, 0, 0.5), new THREE.MeshBasicMaterial({ color: 0x1a2340 }));
   const head = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.6, 6).rotateX(Math.PI / 2), toon('#d9dde6'));
@@ -502,7 +502,7 @@ addEventListener('keydown', (e) => {
   if (k === 'ControlLeft' || k === 'ControlRight' || k === 'KeyC') input.slide = true;
   if (k === 'KeyF') input.spinEdge = true;
   if (k === 'KeyM' && MODE === 'online') micClick();
-  if (k === 'KeyQ') fireHook(0); if (k === 'KeyE') fireHook(1);
+  if (k === 'KeyQ' || k === 'KeyE') fireHook();
   if (k === 'KeyR' && MODE === 'treino') respawn(); if (k === 'KeyH') $('tips').classList.toggle('hide');
 });
 addEventListener('keyup', (e) => {
@@ -512,17 +512,17 @@ addEventListener('keyup', (e) => {
   if (k === 'Space') input.jump = false;
   if (k === 'ShiftLeft' || k === 'ShiftRight') input.sprint = false;
   if (k === 'ControlLeft' || k === 'ControlRight' || k === 'KeyC') input.slide = false;
-  if (k === 'KeyQ') releaseHook(0); if (k === 'KeyE') releaseHook(1);
+  if (k === 'KeyQ' || k === 'KeyE') releaseHook();
 });
-addEventListener('blur', () => { Object.assign(input, { f: 0, b: 0, l: 0, r: 0, jump: false, sprint: false, slide: false, gas: false }); releaseHook(0); releaseHook(1); });
+addEventListener('blur', () => { Object.assign(input, { f: 0, b: 0, l: 0, r: 0, jump: false, sprint: false, slide: false, gas: false }); releaseHook(); });
 const cvs = renderer.domElement;
 cvs.addEventListener('contextmenu', e => e.preventDefault());
 cvs.addEventListener('mousedown', (e) => {
   if (TOUCH || !running) return;
   if (!locked) { cvs.requestPointerLock && cvs.requestPointerLock(); return; }
-  if (e.button === 0) fireHook(0); if (e.button === 2) fireHook(1); if (e.button === 1) { input.spinEdge = true; e.preventDefault(); }
+  if (e.button === 0) fireHook(); if (e.button === 2) input.gas = true; if (e.button === 1) { input.spinEdge = true; e.preventDefault(); }
 });
-addEventListener('mouseup', (e) => { if (TOUCH) return; if (e.button === 0) releaseHook(0); if (e.button === 2) releaseHook(1); });
+addEventListener('mouseup', (e) => { if (TOUCH) return; if (e.button === 0) releaseHook(); if (e.button === 2) input.gas = false; });
 document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === cvs; });
 addEventListener('mousemove', (e) => { if (!locked) return; camYaw -= e.movementX * 0.0024; camPitch = clamp(camPitch - e.movementY * 0.0022, -1.35, 1.2); });
 
@@ -542,8 +542,7 @@ if (TOUCH) {
   addEventListener('touchend', end); addEventListener('touchcancel', end);
   cvs.addEventListener('touchstart', (e) => { for (const t of e.changedTouches) look[t.identifier] = [t.clientX, t.clientY]; e.preventDefault(); }, { passive: false });
   const btn = (id, down, up) => { const b = $(id); b.addEventListener('touchstart', (e) => { b.classList.add('on'); down(); e.preventDefault(); e.stopPropagation(); for (const t of e.changedTouches) look[t.identifier] = [t.clientX, t.clientY]; }, { passive: false }); b.addEventListener('touchend', (e) => { b.classList.remove('on'); up && up(); e.preventDefault(); }); b.addEventListener('touchcancel', () => { b.classList.remove('on'); up && up(); }); };
-  btn('bHL', () => fireHook(0), () => releaseHook(0));
-  btn('bHR', () => fireHook(1), () => releaseHook(1));
+  btn('bHook', () => fireHook(), () => releaseHook());
   btn('bGas', () => { input.gas = true; }, () => { input.gas = false; });
   btn('bJump', () => { input.jump = true; input.jumpEdge = true; }, () => { input.jump = false; });
   btn('bSpin', () => { input.spinEdge = true; });
@@ -559,17 +558,93 @@ let camDist = 6;
 function camBasis() { camera.getWorldDirection(_fwd); _right.crossVectors(_fwd, camera.up).normalize(); _up.crossVectors(_right, _fwd).normalize(); }
 let HOOK_ALL = HOOK;
 function castFrom(o, d) { ray.set(o, d); ray.far = RANGE + camDist; const h = ray.intersectObjects(HOOK_ALL, false); for (const x of h) if (x.distance > camDist + 0.5) return x; return null; }
+// trava a mira em inimigos (nuca do gigante ou outro jogador) que estejam perto do centro da tela
+const LOCK_ANG = TOUCH ? 0.36 : 0.27;
+const _lp = V(), _ld = V();
+function lockPos(l, out) {
+  if (l.kind === 'giant') return out.copy(l.ref.weak);
+  return out.copy(l.ref.dp).setY(l.ref.dp.y + 1.1);
+}
+function lockAlive(l) { return l.kind === 'giant' ? l.ref.alive : (l.ref.alive && REM.has(l.ref.id)); }
+function findLock() {
+  camBasis();
+  let best = null, bs = Infinity;
+  const consider = (kind, ref) => {
+    lockPos({ kind, ref }, _lp);
+    _ld.subVectors(_lp, camera.position); const d = _ld.length();
+    if (d < camDist + 2 || d > RANGE + camDist) return;
+    _ld.divideScalar(d); const ang = Math.acos(clamp(_ld.dot(_fwd), -1, 1));
+    if (ang > LOCK_ANG) return;
+    const s = ang * 4 + d / RANGE; if (s < bs) { bs = s; best = { kind, ref, d }; }
+  };
+  for (const g of GIANTS) if (g.alive) consider('giant', g);
+  if (MODE === 'online') for (const r of REM.values()) if (r.alive && r.seen) consider('player', r);
+  if (!best) return null;
+  // nada de parede no meio
+  lockPos(best, _lp); _ld.subVectors(_lp, camera.position).normalize();
+  ray.set(camera.position, _ld); ray.far = best.d - 2.5;
+  const block = ray.intersectObjects(HOOK, false).find(x => x.distance > camDist + 0.5);
+  return block ? null : best;
+}
 function findAim() {
+  const l = findLock(); if (l) return { lock: l };
   camBasis();
   let h = castFrom(camera.position, _fwd);
   if (h) return h;
-  const n = TOUCH ? 12 : 8, angs = TOUCH ? [0.05, 0.1, 0.16, 0.22] : [0.04, 0.08, 0.12];
-  for (const a of angs) for (let i = 0; i < n; i++) {
-    const t = i / n * Math.PI * 2;
-    _tmp.copy(_fwd).addScaledVector(_right, Math.cos(t) * a).addScaledVector(_up, Math.sin(t) * a).normalize();
-    h = castFrom(camera.position, _tmp); if (h) return h;
+  // ajuda de mira barata: acha a árvore/pilar/pedra mais perto do centro da tela pela esfera de cada um,
+  // e só então dispara UM raio até ela (antes eram dezenas de raios, o que engasgava o jogo)
+  const C = aimCands(), cam = camera.position, maxA = TOUCH ? 0.24 : 0.16;
+  const top = [];
+  for (let j = 0; j < C.length; j++) {
+    const c = C[j]; candCenter(c, _tmp2);
+    const x = _tmp2.x - cam.x, y = _tmp2.y - cam.y, z = _tmp2.z - cam.z;
+    const d = Math.sqrt(x * x + y * y + z * z); if (d < camDist + 2 || d > RANGE + camDist + c.r) continue;
+    const dot = (x * _fwd.x + y * _fwd.y + z * _fwd.z) / d; if (dot < 0.75) continue;
+    const ang = Math.max(0, Math.acos(Math.min(1, dot)) - Math.asin(Math.min(1, c.r / d)));
+    if (ang > maxA) continue;
+    top.push([ang + d * 0.0004, j]);
+  }
+  top.sort((p, q) => p[0] - q[0]);
+  for (let n = 0; n < Math.min(3, top.length); n++) {
+    const c = C[top[n][1]]; candCenter(c, _tmp);
+    if (c.tall) {
+      // tronco/pilar: mira no ponto do eixo vertical mais perto da linha da mira
+      const fx = _fwd.x, fz = _fwd.z, hh = fx * fx + fz * fz;
+      if (hh > 1e-4) { const t = ((_tmp.x - cam.x) * fx + (_tmp.z - cam.z) * fz) / hh; if (t > 0) _tmp.y = clamp(cam.y + _fwd.y * t, _tmp.y - c.h * 0.95, _tmp.y + c.h * 0.95); }
+    }
+    _tmp.sub(cam).normalize();
+    h = castFrom(cam, _tmp); if (h) return h;
   }
   return null;
+}
+function candCenter(c, out) {
+  if (c.i < 0) { c.o.updateWorldMatrix(true, false); return out.set(c.cx, c.cy, c.cz).applyMatrix4(c.o.matrixWorld); }
+  const a = c.o.instanceMatrix.array, k = c.i * 16;
+  return out.set(a[k] * c.cx + a[k + 4] * c.cy + a[k + 8] * c.cz + a[k + 12], a[k + 1] * c.cx + a[k + 5] * c.cy + a[k + 9] * c.cz + a[k + 13], a[k + 2] * c.cx + a[k + 6] * c.cy + a[k + 10] * c.cz + a[k + 14]);
+}
+let AIMC = null;
+function aimCands() {
+  if (AIMC) return AIMC;
+  AIMC = [];
+  for (const o of HOOK) {
+    if (!o.isInstancedMesh) continue;
+    o.geometry.computeBoundingSphere(); const gs = o.geometry.boundingSphere, a = o.instanceMatrix.array;
+    for (let i = 0; i < o.count; i++) {
+      const k = i * 16, sc = Math.max(Math.hypot(a[k], a[k + 1], a[k + 2]), Math.hypot(a[k + 4], a[k + 5], a[k + 6]), Math.hypot(a[k + 8], a[k + 9], a[k + 10]));
+      const bb = o.geometry.boundingBox || (o.geometry.computeBoundingBox(), o.geometry.boundingBox);
+      const sx = Math.hypot(a[k], a[k + 1], a[k + 2]), sy = Math.hypot(a[k + 4], a[k + 5], a[k + 6]);
+      const tall = (bb.max.y - bb.min.y) * sy > 2.2 * (bb.max.x - bb.min.x) * sx;
+      AIMC.push({ o, i, r: gs.radius * sc * 0.75, cx: gs.center.x, cy: gs.center.y, cz: gs.center.z, tall, h: (bb.max.y - bb.min.y) * sy * 0.5 });
+    }
+  }
+  // pilares das ruínas (malhas soltas, não instanciadas); as ilhas ficam de fora (são enormes)
+  for (const o of HOOK) {
+    if (o.isInstancedMesh || ISL.some(I => I.mesh === o)) continue;
+    o.geometry.computeBoundingSphere(); o.geometry.computeBoundingBox();
+    const gs = o.geometry.boundingSphere, bb = o.geometry.boundingBox;
+    AIMC.push({ o, i: -1, r: gs.radius * 0.75, cx: gs.center.x, cy: gs.center.y, cz: gs.center.z, tall: true, h: (bb.max.y - bb.min.y) * 0.5 });
+  }
+  return AIMC;
 }
 function hookOrigin(h, out) {
   const b = player.bones.pelvis; if (b) b.getWorldPosition(out); else out.copy(player.p).setY(player.p.y + 1);
@@ -583,29 +658,33 @@ function setTrack(h, hit) {
   else { h.obj.updateWorldMatrix(true, false); h.local.copy(h.obj.worldToLocal(hit.point.clone())); }
 }
 function trackTarget(h) {
+  if (h.lock) { if (!lockAlive(h.lock)) { h.lock = null; h.state = 'back'; h.back = 0; return; } lockPos(h.lock, h.target); return; }
   if (!h.obj) return;
   if (h.obj.isInstancedMesh) h.target.copy(instPos(h.obj, h.inst, _tmp3)).add(h.off);
   else { h.obj.updateWorldMatrix(true, false); h.target.copy(h.local).applyMatrix4(h.obj.matrixWorld); }
 }
-function fireHook(i) {
+// um gancho só: segura para prender e ser puxado, solta para sair voando com o embalo
+function fireHook() {
   if (!running || !player.alive) return;
-  const h = hooks[i]; h.held = true;
+  const h = hooks[0]; h.held = true;
   const aim = findAim();
   camBasis();
   hookOrigin(h, h.from);
-  h.obj = null;
-  if (aim) {
-    _tmp.copy(aim.point).addScaledVector(_right, h.side * 1.4).sub(camera.position).normalize();
-    const h2 = castFrom(camera.position, _tmp);
-    const hit = h2 && h2.point.distanceTo(aim.point) < 8 ? h2 : aim;
-    h.target.copy(hit.point); setTrack(h, hit); h.miss = false;
-  } else { h.target.copy(camera.position).addScaledVector(_fwd, RANGE * 0.8); h.miss = true; }
+  h.obj = null; h.lock = null; h.stuck = 0;
+  if (aim && aim.lock) { h.lock = aim.lock; lockPos(h.lock, h.target); h.miss = false; }
+  else if (aim) { h.target.copy(aim.point); setTrack(h, aim); h.miss = false; }
+  else { h.target.copy(camera.position).addScaledVector(_fwd, RANGE * 0.8); h.miss = true; }
   h.state = 'fly'; h.head.copy(h.from); h.travel = 0;
   h.rope.visible = h.headM.visible = true;
   sfx('shoot');
 }
-function releaseHook(i) { const h = hooks[i]; h.held = false; if (h.state === 'att' || h.state === 'fly') { h.state = 'back'; h.back = 0; } }
-function clearHooks() { hooks.forEach(h => { h.state = 'idle'; h.held = false; h.obj = null; h.rope.visible = h.headM.visible = false; }); }
+function releaseHook() {
+  const h = hooks[0]; h.held = false;
+  if (h.state === 'att') { const v = player.v, s = v.length(); if (s > 12 && s < 70) v.multiplyScalar(1.08); v.y += 2; } // impulso ao soltar
+  if (h.state === 'att' || h.state === 'fly') { h.state = 'back'; h.back = 0; }
+  h.lock = null;
+}
+function clearHooks() { hooks.forEach(h => { h.state = 'idle'; h.held = false; h.obj = null; h.lock = null; h.rope.visible = h.headM.visible = false; }); }
 function drawRope(rope, head, from, to) {
   const d = from.distanceTo(to);
   rope.position.copy(from); rope.lookAt(to); rope.scale.set(1, 1, Math.max(d, 0.01));
@@ -617,11 +696,11 @@ function updateHooks(dt) {
     if (h.state !== 'idle' && !h.miss) trackTarget(h);
     if (h.state === 'fly') {
       const tot = h.from.distanceTo(h.target);
-      h.travel += 260 * dt;
+      h.travel += 430 * dt;
       if (h.travel >= tot) {
         h.head.copy(h.target);
         if (h.miss || !h.held) { h.state = 'back'; h.back = 0; }
-        else { h.state = 'att'; h.L = Math.min(tot, RANGE); sfx('clank'); shake = Math.max(shake, 0.15); tutFlag('hook'); }
+        else { h.state = 'att'; h.kick = true; h.L = Math.min(tot, RANGE); sfx('clank'); shake = Math.max(shake, 0.15); tutFlag('hook'); }
       } else h.head.copy(h.from).addScaledVector(_tmp.subVectors(h.target, h.from).normalize(), h.travel);
     } else if (h.state === 'back') {
       h.back += dt * 5; h.head.lerp(h.from, Math.min(1, h.back));
@@ -629,7 +708,6 @@ function updateHooks(dt) {
     } else if (h.state === 'att') h.head.copy(h.target);
     if (h.rope.visible) drawRope(h.rope, null, h.from, h.head), h.headM.lookAt(_tmp.copy(h.head).add(_tmp2.subVectors(h.head, h.from)));
   }
-  if (hooks[0].state === 'att' && hooks[1].state === 'att') tutFlag('hook2');
 }
 
 // ---------------------------------------------------------------- física
@@ -700,11 +778,34 @@ function physics(dt) {
     for (const h of att) {
       _c.set(p.x, p.y + 1, p.z);
       _n.subVectors(h.target, _c); const d = _n.length(); _n.divideScalar(d || 1);
-      const reel = gasOn ? 30 : 7;
+      if (h.kick) { h.kick = false; v.addScaledVector(_n, h.lock ? 14 : 9); if (P.grounded) { v.y = Math.max(v.y, 8); P.grounded = false; } } // tranco de saída: tira do chão na hora
+      if (h.lock) {
+        // travado num inimigo: puxa direto até ele e corta sozinho ao chegar
+        const want = (h.lock.kind === 'giant' ? 46 : 38) + (gasOn ? 14 : 0);
+        _tmp.copy(_n).multiplyScalar(Math.max(want, v.dot(_n)));
+        v.lerp(_tmp, 1 - Math.exp(-dt * 7));
+        v.y += G * dt; // sem cair enquanto é puxado
+        if (d < 4.6) {
+          player.spinCool = 0; input.spinEdge = true;
+          h.state = 'back'; h.back = 0; h.lock = null; v.multiplyScalar(0.55); v.y += 7;
+        }
+        continue;
+      }
+      // cabo que vai encolhendo sozinho; com gás puxa bem mais forte
+      const reel = gasOn ? 32 : 15;
       h.L = Math.max(1.5, Math.min(h.L, d) - reel * dt);
-      v.addScaledVector(_n, (gasOn ? 26 : 9) * dt / att.length * (att.length > 1 ? 1.3 : 1));
-      if (d > h.L) { const vr = v.dot(_n); if (vr < 0) v.addScaledVector(_n, -vr); p.addScaledVector(_n, Math.min(d - h.L, 30 * dt)); }
-      if (d < 2.6) { h.state = 'back'; h.back = 0; v.addScaledVector(_n, -2); v.y += 4; }
+      v.addScaledVector(_n, (gasOn ? 30 : 17) * dt);
+      if (d > h.L) {
+        // mola suave em vez de tranco: tira só a parte que estica o cabo e corrige a posição aos poucos
+        const vr = v.dot(_n); if (vr < 0) v.addScaledVector(_n, -vr * Math.min(1, dt * 40));
+        p.addScaledVector(_n, Math.min(d - h.L, 18 * dt));
+      }
+      // empurrar para o lado enquanto pendura dá balanço
+      if (ml > 0.2) { _tmp.copy(_move).addScaledVector(_n, -_move.dot(_n)); v.addScaledVector(_tmp, 9 * dt); }
+      // encostou numa parede puxado pelo cabo: escorrega para cima em vez de travar
+      if (wall.hit) { v.y += 30 * dt; v.addScaledVector(wall.n, 6 * dt); }
+      if (v.length() < 3 && d > 4) h.stuck += dt; else h.stuck = 0;
+      if (h.stuck > 0.5 || d < 2.8) { h.state = 'back'; h.back = 0; v.addScaledVector(_n, -1.5); v.y += 6; }
     }
     if (gasOn) { camBasis(); v.addScaledVector(_fwd, 8 * dt); }
   } else if (gasOn && !P.grounded) {
@@ -712,6 +813,7 @@ function physics(dt) {
     _tmp.copy(_fwd); _tmp.y = Math.max(_tmp.y, -0.2); _tmp.y += 0.35; _tmp.normalize();
     v.addScaledVector(_tmp, 34 * dt);
   }
+  if (gasOn && att.length) tutFlag('hookgas');
   if (gasOn && !P.grounded) { P.gas = Math.max(0, P.gas - 13 * dt); P.gasFx = true; stats.gasT += dt; } else P.gasFx = false;
   if (P.grounded) P.gas = Math.min(100, P.gas + 40 * dt); else P.gas = Math.min(100, P.gas + 2.5 * dt);
   // vida volta devagar
@@ -1097,13 +1199,13 @@ function updateAudio() {
 const TUT = [
   ['Segure W para correr. Correndo reto, você pega embalo e fica cada vez mais rápido.', 'Empurre o joystick para a frente. Correndo reto, você pega embalo.', () => player.runB > 0.6],
   ['Correndo rápido, segure Ctrl (ou C) para deslizar. Em descida, ganha velocidade.', 'Correndo rápido, segure DESLIZA.', () => stats.slideT > 0.8],
-  ['Mire num tronco ou pilar e segure o botão esquerdo do mouse para prender o gancho.', 'Mire num tronco ou pilar e segure GANCHO ESQ.', () => T.hook],
-  ['Agora prenda os dois ganchos juntos: botão esquerdo e direito.', 'Agora segure os dois ganchos juntos.', () => T.hook2],
+  ['Mire num tronco ou pilar e segure o botão esquerdo do mouse: o gancho prende e te puxa. Solte para sair voando.', 'Mire num tronco ou pilar e segure GANCHO: ele prende e te puxa. Solte para sair voando.', () => T.hook],
+  ['Pendurado no gancho, segure Shift (ou o botão direito) para ser puxado bem mais rápido.', 'Pendurado no gancho, segure GÁS para ser puxado mais rápido.', () => T.hookgas],
   ['No ar, segure Espaço para soltar o gás e voar.', 'No ar, segure GÁS para voar.', () => stats.gasT > 1],
   ['Voando rápido, encoste de lado num pilar ou tronco para correr na parede. Espaço pula dela.', 'Voando rápido, encoste de lado num pilar para correr na parede.', () => stats.wallT > 0.5],
   ['Aperte F para dar o giro com corte.', 'Toque em CORTE para dar o giro.', () => stats.spins > 0],
   ['Corte um balão passando por ele.', 'Corte um balão passando por ele.', () => T.balloon],
-  ['Ache um gigante, chegue por trás e acerte o cristal laranja da nuca com o giro (F).', 'Ache um gigante e acerte o cristal laranja da nuca com CORTE.', () => T.giant],
+  ['Olhe para um gigante: quando o círculo laranja travar na nuca, segure o gancho. Ele te leva até lá e corta sozinho.', 'Olhe para um gigante: quando o círculo laranja travar, segure GANCHO. Ele te leva e corta sozinho.', () => T.giant],
 ];
 const T = {}; let tutOn = false, tutI = 0, tutDoneT = 0;
 function tutFlag(k) { T[k] = true; }
@@ -1387,6 +1489,17 @@ $('lShare').onclick = () => { const url = location.origin + location.pathname + 
 
 // ---------------------------------------------------------------- laço principal
 let last = performance.now(), fpsN = 0, fpsT = 0, aimTick = 0;
+let aimLock = null; const _sp = V();
+// círculo laranja em cima do inimigo travado (ou do que o gancho está puxando)
+function drawLock() {
+  const el = $('lock'), h = hooks[0];
+  const l = (h.lock && (h.state === 'fly' || h.state === 'att')) ? h.lock : aimLock;
+  if (!l || !lockAlive(l) || !player.alive) { el.classList.remove('on'); return; }
+  lockPos(l, _sp).project(camera);
+  if (_sp.z > 1) { el.classList.remove('on'); return; }
+  el.classList.add('on'); el.classList.toggle('pull', l === h.lock);
+  el.style.transform = `translate(${(_sp.x * 0.5 + 0.5) * innerWidth}px,${(-_sp.y * 0.5 + 0.5) * innerHeight}px)`;
+}
 function frame(now) {
   requestAnimationFrame(frame);
   let dt = Math.min((now - last) / 1000, 0.05); last = now;
@@ -1410,8 +1523,9 @@ function frame(now) {
     updateAudio();
     updateTut(dt);
     netTick(dt);
-    if (++aimTick % 3 === 0) { const a = player.alive && findAim(); $('cross').classList.toggle('ok', !!a); $('cross').classList.toggle('weak', !!a && a.object.material === proxyMat); }
-    $('cL').classList.toggle('on', hooks[0].state === 'att'); $('cR').classList.toggle('on', hooks[1].state === 'att');
+    if (++aimTick % 3 === 0) { const a = player.alive && findAim(); $('cross').classList.toggle('ok', !!a); $('cross').classList.toggle('weak', !!a && (!!a.lock || a.object.material === proxyMat)); aimLock = a && a.lock ? a.lock : null; }
+    drawLock();
+    { const on = hooks[0].state === 'att'; $('cL').classList.toggle('on', on); $('cR').classList.toggle('on', on); }
     const g = Math.round(player.gas); $('gasFill').style.width = g + '%'; $('gasFill').classList.toggle('low', g < 25); $('gasPct').textContent = g;
     const hp = Math.round(player.hp); $('hpFill').style.width = hp + '%'; $('hpFill').classList.toggle('low', hp < 35); $('hpPct').textContent = hp;
     $('spd').textContent = Math.round(player.alive ? player.v.length() * 3.6 : 0);
