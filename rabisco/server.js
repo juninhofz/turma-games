@@ -37,6 +37,7 @@ const server = http.createServer((req, res) => {
   let u;
   try { u = decodeURIComponent(req.url.split('?')[0]); } catch { res.writeHead(400); return res.end(); }
   if (u === '/' || u.startsWith('/sala')) u = '/index.html';
+  if (u === '/jogos' || u === '/jogos/' || u === '/catalogo' || u === '/catalogo/') u = '/jogos.html';
   if (u === '/health') { res.writeHead(200); return res.end('ok'); }
   const f = path.normalize(path.join(PUB, u));
   if (!f.startsWith(PUB)) { res.writeHead(403); return res.end(); }

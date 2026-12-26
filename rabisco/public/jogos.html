@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Jogos da Turma</title>
+<meta name="theme-color" content="#0e1117">
+<link rel="icon" href="/ilha/icon-192.png">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: #0e1117; color: #f2f4f8; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { max-width: 1080px; margin: 0 auto; padding: 44px 22px 10px; }
+  h1 { margin: 0; font-size: clamp(32px, 6vw, 52px); font-weight: 900; letter-spacing: -.02em; }
+  h1 span { color: #ffb02e; }
+  header p { margin: 10px 0 0; color: #a7b1c2; font-size: 16px; line-height: 1.5; max-width: 620px; }
+  main { max-width: 1080px; margin: 0 auto; padding: 22px; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 18px; }
+  .card { display: flex; gap: 16px; padding: 16px; border-radius: 18px; background: #171b24; border: 1px solid #262c38; text-decoration: none; color: inherit; transition: transform .15s, border-color .15s, background .15s; position: relative; }
+  .card:hover, .card:focus-visible { transform: translateY(-3px); border-color: #ffb02e; background: #1b202b; outline: none; }
+  .card img { width: 96px; height: 96px; border-radius: 22px; flex: none; object-fit: cover; background: #222; box-shadow: 0 6px 18px rgba(0, 0, 0, .35); }
+  .info { min-width: 0; display: flex; flex-direction: column; }
+  .info h2 { margin: 2px 0 4px; font-size: 19px; font-weight: 800; letter-spacing: .01em; }
+  .info p { margin: 0; color: #b3bccb; font-size: 14px; line-height: 1.4; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 10px; }
+  .tags span { font-size: 11.5px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: #232937; color: #cdd5e2; display: inline-flex; align-items: center; gap: 4px; }
+  .tags svg { width: 12px; height: 12px; }
+  .badge { position: absolute; top: 12px; right: 12px; font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 6px; background: #ffb02e; color: #1a1205; letter-spacing: .04em; }
+  .badge.wip { background: #3a4252; color: #e6ebf3; }
+  .play { margin-top: 10px; align-self: flex-start; font-weight: 800; font-size: 14px; color: #ffb02e; }
+  footer { max-width: 1080px; margin: 0 auto; padding: 8px 22px 40px; color: #7f8a9c; font-size: 13px; line-height: 1.6; }
+  footer b { color: #c1c9d6; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Jogos da <span>Turma</span></h1>
+  <p>Escolha um jogo e toque para abrir. Todos funcionam no navegador, no celular e no computador. Crie uma sala e mande o código para os amigos entrarem.</p>
+</header>
+<main id="list"></main>
+<footer>
+  <b>Primeira vez no dia?</b> O servidor é gratuito e dorme quando ninguém está jogando. O primeiro acesso pode levar até um minuto para acordar. Depois disso fica rápido.
+</footer>
+<script>
+  const MIC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+  const GAMES = [
+    { id: 'ilha', url: '/ilha/', img: '/ilha/icon-192.png', name: 'ILHA ZERO', badge: 'NOVO', wip: true, desc: 'Battle royale 3D numa ilha enorme. Por enquanto é só o mapa: salte do avião e explore.', tags: ['3D', 'Paraquedas', 'Em construção'] },
+    { id: 'corrida', url: '/corrida/', img: '/corrida/icon-192.png', name: 'TOMBO TURBO', desc: 'Corrida maluca com obstáculos, poderes, 6 estágios e campeonato com pódio.', tags: ['3D', 'Robôs', 'mic'] },
+    { id: 'monges', url: '/monges/', img: '/monges/icon-192.png', name: 'DUELO DOS MONGES', desc: 'Arena de magia voando: ataques carregados e defesa de acordo com o elemento.', tags: ['3D', 'Robôs'] },
+    { id: 'strike', url: '/strike/', img: '/strike/icon-192.png', name: 'STRIKE ZONE', desc: 'Tiro em primeira pessoa por equipes, com bomba, loja e rodadas.', tags: ['3D', 'Equipes', 'Robôs'] },
+    { id: 'lobo', url: '/lobo/', img: '/lobo/icon-192.png', name: 'LUA CHEIA', desc: 'Descubra quem é o lobisomem numa ilha 3D. Converse, desconfie e vote.', tags: ['3D', 'Dedução', 'mic'] },
+    { id: 'rabisco', url: '/', img: '/icon-192.png', name: 'RABISCO', desc: 'Um desenha e os outros adivinham. Modos Clássico, Duelo e Todos desenham.', tags: ['Desenho', 'Adivinhar', 'mic'] }
+  ];
+  document.getElementById('list').innerHTML = GAMES.map((g) => `
+    <a class="card" href="${g.url}">
+      ${g.badge ? `<span class="badge">${g.badge}</span>` : ''}
+      <img src="${g.img}" alt="" loading="lazy">
+      <div class="info">
+        <h2>${g.name}</h2>
+        <p>${g.desc}</p>
+        <div class="tags">${g.tags.map((t) => t === 'mic' ? `<span>${MIC}Microfone</span>` : `<span>${t}</span>`).join('')}</div>
+        <span class="play">Jogar</span>
+      </div>
+    </a>`).join('');
+</script>
+</body>
+</html>

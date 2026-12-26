@@ -1110,6 +1110,7 @@
       teleport(x, z); toggleMap();
       showTip('Indo para lá: você cai de paraquedas.');
     },
+    _chute() { openChute(); chute.scale.setScalar(1); },
     get W() { return W; }, get ME() { return ME; }, get CAM() { return CAM; }, get R() { return renderer; }
   };
   boot().catch((e) => { setLoad('Erro: ' + e.message); console.error(e); });
