@@ -339,7 +339,7 @@ function collide(p, v) {
 // ---------------------------------------------------------------- personagem
 const player = {
   p: V(), v: V(), grounded: false, yaw: 0, model: null, mixer: null, actions: {}, cur: null, bones: {},
-  gas: 100, landT: 0, slashT: 0, slashN: 0, lean: 0, bank: 0, lastYaw: 0, airT: 0,
+  gas: 100, runB: 0, landT: 0, slashT: 0, slashN: 0, lean: 0, bank: 0, lastYaw: 0, airT: 0,
 };
 const hooks = [mkHook(-1), mkHook(1)];
 function mkHook(side) {
@@ -463,7 +463,7 @@ if (TOUCH) {
 
 // ---------------------------------------------------------------- mira e ganchos
 const ray = new THREE.Raycaster(); ray.far = 140;
-const RANGE = 135;
+const RANGE = 150;
 const _fwd = V(), _right = V(), _up = V(), _tmp = V(), _tmp2 = V();
 function camBasis() { camera.getWorldDirection(_fwd); _right.crossVectors(_fwd, camera.up).normalize(); _up.crossVectors(_right, _fwd).normalize(); }
 function castFrom(o, d) { ray.set(o, d); ray.far = RANGE + camDist; const h = ray.intersectObjects(HOOK, false); for (const x of h) if (x.distance > camDist + 0.5) return x.point; return null; }
@@ -473,7 +473,7 @@ function findAim() {
   let p = castFrom(camera.position, _fwd);
   if (p) return p;
   // ajuda na mira: procura em volta do centro
-  const n = TOUCH ? 12 : 8, angs = TOUCH ? [0.05, 0.1, 0.16] : [0.035, 0.07];
+  const n = TOUCH ? 12 : 8, angs = TOUCH ? [0.05, 0.1, 0.16, 0.22] : [0.04, 0.08, 0.12];
   for (const a of angs) for (let i = 0; i < n; i++) {
     const t = i / n * Math.PI * 2;
     _tmp.copy(_fwd).addScaledVector(_right, Math.cos(t) * a).addScaledVector(_up, Math.sin(t) * a).normalize();
@@ -547,12 +547,20 @@ function physics(dt) {
   const att = hooks.filter(h => h.state === 'att');
   const gasOn = (input.gas || (input.jump && !P.grounded) || (input.sprint && att.length > 0)) && P.gas > 0;
   if (P.grounded && att.length === 0) {
-    const sp = input.sprint ? SPRINT : RUN;
-    const tx = _move.x * sp, tz = _move.z * sp, k = 1 - Math.exp(-dt * (_move.lengthSq() > 0.01 ? 12 : 9));
+    // embalo: quanto mais tempo correndo reto para a frente, mais rápido (até ~2,7x)
+    const hsp = Math.hypot(v.x, v.z), ml = _move.length();
+    const reto = hsp > 3 && ml > 0.5 ? (v.x * _move.x + v.z * _move.z) / (hsp * ml) : 0;
+    if (ml > 0.5 && reto > 0.85) P.runB = Math.min(1, P.runB + dt / (input.sprint ? 2.6 : 3.8));
+    else if (ml > 0.5 && reto > 0.4) P.runB = Math.max(0, P.runB - dt * 0.4);
+    else P.runB = Math.max(0, P.runB - dt * (ml > 0.5 ? 1.5 : 2.5));
+    const sp = (input.sprint ? SPRINT : RUN) * (1 + P.runB * 1.7);
+    const tx = _move.x * sp, tz = _move.z * sp, k = 1 - Math.exp(-dt * (_move.lengthSq() > 0.01 ? (P.runB > 0.3 ? 5 : 12) : 9));
     v.x += (tx - v.x) * k; v.z += (tz - v.z) * k;
     if (input.jumpEdge) { v.y = JUMP; P.grounded = false; P.airT = 0; sfx('jump'); }
   } else {
-    v.addScaledVector(_move, 11 * dt);
+    // controle no ar: ajuda a mirar a direção, mas não acelera sem parar
+    const along = v.x * _move.x + v.z * _move.z;
+    if (along < 16) v.addScaledVector(_move, 11 * dt);
   }
   input.jumpEdge = false;
   v.y -= G * dt;
@@ -575,7 +583,7 @@ function physics(dt) {
     _tmp.copy(_fwd); _tmp.y = Math.max(_tmp.y, -0.2); _tmp.y += 0.35; _tmp.normalize();
     v.addScaledVector(_tmp, 34 * dt);
   }
-  if (gasOn && !P.grounded) { P.gas = Math.max(0, P.gas - 17 * dt); P.gasFx = true; } else P.gasFx = false;
+  if (gasOn && !P.grounded) { P.gas = Math.max(0, P.gas - 13 * dt); P.gasFx = true; } else P.gasFx = false;
   if (P.grounded) P.gas = Math.min(100, P.gas + 40 * dt); else P.gas = Math.min(100, P.gas + 2.5 * dt);
   // atrito do ar e limite
   if (!P.grounded) { const sp = v.length(); v.multiplyScalar(1 - (0.03 + sp * 0.0012) * dt); if (sp > 85) v.multiplyScalar(85 / sp); }
@@ -671,7 +679,7 @@ function animate(dt) {
   if (P.slashT > 0) { P.slashT -= dt; play(['Sword_Regular_A', 'Sword_Regular_B', 'Sword_Regular_C'][P.slashN], 0.08, 1.6); }
   else if (P.landT > 0) { P.landT -= dt; play(P.landRoll ? 'Roll' : 'Jump_Land', 0.1, P.landRoll ? 1.25 : 1.4); }
   else if (P.grounded) {
-    if (hs < 0.7) play('Idle_Loop'); else if (hs < 11) play('Jog_Fwd_Loop', 0.2, clamp(hs / 7, 0.7, 1.5)); else play('Sprint_Loop', 0.2, clamp(hs / 13, 0.8, 1.4));
+    if (hs < 0.7) play('Idle_Loop'); else if (hs < 11) play('Jog_Fwd_Loop', 0.2, clamp(hs / 7, 0.7, 1.5)); else play('Sprint_Loop', 0.2, clamp(hs / 13, 0.8, 1.9));
   } else if (att || P.gasFx || sp > 18) play('NinjaJump_Idle_Loop', 0.25);
   else play('Jump_Loop', 0.25);
   P.mixer.update(dt);
