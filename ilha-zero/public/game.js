@@ -543,7 +543,6 @@ if (TOUCH) {
   cvs.addEventListener('touchstart', (e) => { for (const t of e.changedTouches) look[t.identifier] = [t.clientX, t.clientY]; e.preventDefault(); }, { passive: false });
   const btn = (id, down, up) => { const b = $(id); b.addEventListener('touchstart', (e) => { b.classList.add('on'); down(); e.preventDefault(); e.stopPropagation(); for (const t of e.changedTouches) look[t.identifier] = [t.clientX, t.clientY]; }, { passive: false }); b.addEventListener('touchend', (e) => { b.classList.remove('on'); up && up(); e.preventDefault(); }); b.addEventListener('touchcancel', () => { b.classList.remove('on'); up && up(); }); };
   btn('bHook', () => fireHook(), () => releaseHook());
-  btn('bGas', () => { input.gas = true; }, () => { input.gas = false; });
   btn('bJump', () => { input.jump = true; input.jumpEdge = true; }, () => { input.jump = false; });
   btn('bSpin', () => { input.spinEdge = true; });
   btn('bSlide', () => { input.slide = true; }, () => { input.slide = false; });
@@ -1257,8 +1256,8 @@ const TUT = [
   ['Segure W para correr. Correndo reto, você pega embalo e fica cada vez mais rápido.', 'Empurre o joystick para a frente. Correndo reto, você pega embalo.', () => player.runB > 0.6],
   ['Correndo rápido, segure Ctrl (ou C) para deslizar. Em descida, ganha velocidade.', 'Correndo rápido, segure DESLIZA.', () => stats.slideT > 0.8],
   ['Mire num tronco ou pilar e segure o botão esquerdo do mouse: o gancho prende e te puxa. Solte para sair voando.', 'Mire num tronco ou pilar e segure GANCHO: ele prende e te puxa. Solte para sair voando.', () => T.hook],
-  ['Pendurado no gancho, segure Shift (ou o botão direito) para ser puxado bem mais rápido.', 'Pendurado no gancho, segure GÁS para ser puxado mais rápido.', () => T.hookgas],
-  ['No ar, segure Espaço para soltar o gás e voar.', 'No ar, segure GÁS para voar.', () => stats.gasT > 1],
+  ['Pendurado no gancho, segure Shift (ou o botão direito) para ser puxado bem mais rápido.', 'Pendurado no gancho, segure PULO/JATO para ser puxado mais rápido.', () => T.hookgas],
+  ['No ar, segure Espaço para soltar o gás e voar.', 'No ar, segure PULO/JATO: o jato de gás te faz voar.', () => stats.gasT > 1],
   ['Voando rápido, encoste de lado num pilar ou tronco para correr na parede. Espaço pula dela.', 'Voando rápido, encoste de lado num pilar para correr na parede.', () => stats.wallT > 0.5],
   ['Aperte F para dar o giro com corte.', 'Toque em CORTE para dar o giro.', () => stats.spins > 0],
   ['Corte um balão passando por ele.', 'Corte um balão passando por ele.', () => T.balloon],
@@ -1612,6 +1611,7 @@ function frame(now) {
     netTick(dt);
     if (++aimTick % 3 === 0) { const a = player.alive && findAim(); $('cross').classList.toggle('ok', !!a); $('cross').classList.toggle('weak', !!a && (!!a.lock || a.object.material === proxyMat)); aimLock = a && a.lock ? a.lock : null; }
     drawLock();
+    if (TOUCH) { const gp = Math.round(player.gas), bj = $('bJump'); bj.style.setProperty('--g', gp); bj.classList.toggle('low', gp < 25); $('bSpin').classList.toggle('cd', player.spinCool > 0); $('bHook').classList.toggle('lock', !!aimLock && hooks[0].state === 'idle'); $('bHook').classList.toggle('att', hooks[0].state === 'att'); }
     if (aimTick % 3 === 1) drawMini();
     { const on = hooks[0].state === 'att'; $('cL').classList.toggle('on', on); $('cR').classList.toggle('on', on); }
     const g = Math.round(player.gas); $('gasFill').style.width = g + '%'; $('gasFill').classList.toggle('low', g < 25); $('gasPct').textContent = g;
